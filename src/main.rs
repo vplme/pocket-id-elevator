@@ -18,10 +18,11 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer, cookie::SameSite};
+use tower_sessions::{Expiry, Session, SessionManagerLayer, cookie::SameSite};
 mod admin;
 mod monitor;
 mod policy;
+mod sessions;
 use admin::User;
 use policy::Policy;
 type Shared = Arc<App>;
@@ -469,7 +470,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
             }
         }
     });
-    let sessions = SessionManagerLayer::new(MemoryStore::default())
+    let sessions = SessionManagerLayer::new(sessions::Sessions::default())
         .with_name("__Host-elevator")
         .with_secure(true)
         .with_http_only(true)

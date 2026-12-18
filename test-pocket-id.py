@@ -59,6 +59,12 @@ def run():
             "docker", "exec", container, "./pocket-id", "one-time-access-token", "daily"
         ], text=True)
         link = re.search(r"http://localhost:19411/[^\s]+", output).group()
+        browser_env = dict(os.environ, TEST_LINK=link)
+        if os.getenv("BROWSER_TEST") == "v2":
+            reviewer = subprocess.check_output([
+                "docker", "exec", container, "./pocket-id", "one-time-access-token", "rootuser"
+            ], text=True)
+            browser_env["REVIEW_LINK"] = re.search(r"http://localhost:19411/[^\s]+", reviewer).group()
         env = dict(os.environ, TEST_ROOT=root, CLIENT_ID="interactive",
                  CLIENT_SECRET=password,SERVICE_ID="elevator",SERVICE_SECRET=secret,
                  DATABASE_URL="sqlite::memory:",BIND="127.0.0.1:19412")
@@ -77,7 +83,7 @@ def run():
             else:
                 raise RuntimeError("Browser fixture startup failed")
             subprocess.run(["node", "tests/browser.cjs"],
-                           env=dict(os.environ, TEST_LINK=link), check=True)
+                           env=browser_env, check=True)
             assert not api(f"users/{daily}")["isAdmin"]
             assert api(f"users/{root}")["isAdmin"]
         finally:

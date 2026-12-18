@@ -2,7 +2,7 @@
 const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 
-async function test(browser) {
+async function login(browser, link) {
   const page = await browser.newPage()
   page.setDefaultTimeout(8000)
   const cdp = await page.context().newCDPSession(page)
@@ -19,13 +19,18 @@ async function test(browser) {
   }
   const adminStatus = async () =>
     (await page.request.get('http://localhost:19411/api/admin/users')).status()
-  await page.goto(process.env.TEST_LINK)
+  await page.goto(link)
   await click('Sign in')
   await click('Stay signed in')
   await click('Add passkey')
   await page.waitForURL('**/settings/account')
   await page.goto('http://localhost:19412')
   await verify()
+  return {page, click, verify, adminStatus, cdp}
+}
+
+async function test(browser) {
+  const {page, click, verify, adminStatus} = await login(browser, process.env.TEST_LINK)
   await page.getByText('Request temporary access').waitFor()
   assert.equal(await adminStatus(), 403)
   const cookie = (await page.context().cookies()).find(c => c.name === '__Host-elevator')
@@ -59,5 +64,40 @@ async function test(browser) {
 }
 
 chromium.launch({channel: 'chrome'}).then(async browser => {
-  try { await test(browser) } finally { await browser.close() }
+  try { await (process.env.REVIEW_LINK ? v2(browser) : test(browser)) } finally { await browser.close() }
 })
+
+async function v2(browser) {
+  const daily = await login(browser, process.env.TEST_LINK)
+  const prove = async user => user.click('Continue with separate passkey')
+  async function enroll(user) {
+    await user.click('Add passkey')
+    await prove(user)
+    await user.page.getByText('Separate passkeys').waitFor()
+    await user.page.getByText('Separate passkeys').click()
+    await user.page.locator('form').filter({hasText:'Passkey ·'}).waitFor()
+  }
+  await enroll(daily)
+  const {page, click, adminStatus} = daily
+  await page.locator('[name=reason]').fill('Quarterly maintenance')
+  await click('Verify with separate passkey')
+  await prove(daily)
+  await page.getByText('Request submitted').waitFor()
+  assert.equal(await adminStatus(), 403)
+  const reviewer = await login(browser, process.env.REVIEW_LINK)
+  await enroll(reviewer)
+  await reviewer.page.locator('section').getByText('Quarterly maintenance', {exact:true}).waitFor()
+  await reviewer.click('Approve')
+  await prove(reviewer)
+  await reviewer.page.getByText(/Approved · 1 of 1/).waitFor()
+  assert.equal(await adminStatus(), 403)
+  await page.reload()
+  await click('Activate')
+  await prove(daily)
+  await page.getByText(/Grant active until/).waitFor()
+  assert.equal(await adminStatus(), 200)
+  await click('End now')
+  await page.getByText('Request temporary access').waitFor()
+  assert.equal(await adminStatus(), 403)
+  console.log('Separate passkeys, two-user approval, activation and revocation passed')
+}

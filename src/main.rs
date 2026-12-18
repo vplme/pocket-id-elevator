@@ -20,6 +20,8 @@ use std::{
 };
 use tower_sessions::{Expiry, Session, SessionManagerLayer, cookie::SameSite};
 mod admin;
+mod approval;
+use approval::Intent;
 mod monitor;
 mod policy;
 mod sessions;
@@ -92,7 +94,7 @@ struct Flow {
     nonce: String,
     verifier: String,
     started: i64,
-    request: Option<Request>,
+    request: Option<Intent>,
 }
 impl App {
     fn limited(&self, login: bool) -> bool {
@@ -134,7 +136,7 @@ impl App {
         .await?;
         Ok((!invalid).then_some(i))
     }
-    async fn start(&self, s: Session, request: Option<Request>) -> Web {
+    async fn start(&self, s: Session, request: Option<Intent>) -> Web {
         if self.limited(request.is_none()) {
             return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
         }
@@ -210,24 +212,19 @@ async fn finish(State(a): State<Shared>, s: Session, Form(c): Form<Callback>) ->
         return denied();
     }
     if let Some(r) = f.request {
-        if r.uid != id || !a.identity(&s).await?.is_some_and(|i| i.id == id) {
+        if r.uid() != id || !a.identity(&s).await?.is_some_and(|i| i.id == id) {
             return denied();
         }
         {
             let _guard = a.lock.lock().await;
             let users = a.users(&a.token().await?).await?;
-            if !users.iter().any(|u| u.id == id && role.allows(u))
-                || a.policy.permanent_admins.contains(&id)
-                || !fresh(
-                    auth,
-                    f.started,
-                    now(),
-                    role.step_up.max_age.as_secs() as i64,
-                )
+            if !fresh(
+                auth,
+                f.started,
+                now(),
+                role.step_up.max_age.as_secs() as i64,
+            ) || !approval::apply(&a.db, &a.policy, &users, r, f.started).await?
             {
-                return denied();
-            }
-            if !grant(&a.db, &r, f.started).await? {
                 return denied();
             }
         }
@@ -245,13 +242,14 @@ async fn finish(State(a): State<Shared>, s: Session, Form(c): Form<Callback>) ->
     .await?;
     Ok(Redirect::to("/").into_response())
 }
-async fn grant(db: &SqlitePool, r: &Request, started: i64) -> Result<bool> {
+async fn grant(db: &mut sqlx::SqliteConnection, r: &Request, started: i64) -> Result<bool> {
     Ok(sqlx::query("INSERT INTO grants SELECT ?,unixepoch(),unixepoch()+?,?,NULL WHERE NOT EXISTS(SELECT 1 FROM grants WHERE uid=? AND revoked IS NULL AND ends>unixepoch()) AND NOT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event IN ('Panic','End now') AND at>=?)").bind(&r.uid).bind((r.minutes*60)as i64).bind(&r.reason).bind(&r.uid).bind(&r.uid).bind(started).execute(db).await?.rows_affected()==1)
 }
 #[derive(Deserialize)]
 struct Action {
     csrf: String,
     action: String,
+    ticket: Option<String>,
     minutes: Option<u64>,
     reason: Option<String>,
 }
@@ -275,13 +273,28 @@ async fn action(State(a): State<Shared>, s: Session, Form(f): Form<Action>) -> W
             return a
                 .start(
                     s,
-                    Some(Request {
+                    Some(Intent::Request(Request {
                         uid: i.id,
                         minutes,
                         reason,
-                    }),
+                    })),
                 )
                 .await;
+        }
+        "approve" | "reject" | "activate" => {
+            let Some(ticket) = f.ticket else {
+                return denied();
+            };
+            let intent = if f.action == "activate" {
+                Intent::Activate { uid: i.id, ticket }
+            } else {
+                Intent::Vote {
+                    uid: i.id,
+                    ticket,
+                    approve: f.action == "approve",
+                }
+            };
+            return a.start(s, Some(intent)).await;
         }
         "logout" => s.flush().await?,
         "end" | "panic" => {
@@ -289,6 +302,7 @@ async fn action(State(a): State<Shared>, s: Session, Form(f): Form<Action>) -> W
             {
                 let _guard = a.lock.lock().await;
                 let mut tx = a.db.begin().await?;
+                sqlx::query("UPDATE requests SET state='Cancelled' WHERE uid=? AND state IN ('Pending','Approved')").bind(&i.id).execute(&mut *tx).await?;
                 sqlx::query("UPDATE grants SET revoked=unixepoch() WHERE uid=? AND revoked IS NULL AND ends>unixepoch()").bind(&i.id).execute(&mut *tx).await?;
                 sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,?,?)")
                     .bind(&i.id)
@@ -340,6 +354,12 @@ struct Home<'a> {
     events: Vec<(String, String, String, String)>,
     grants: Vec<(String, String, String, String)>,
     healthy: bool,
+    quorum: usize,
+    timeout: i64,
+    approvers: String,
+    tickets: Vec<approval::Ticket>,
+    waiting: bool,
+    fallback: bool,
 }
 async fn home(State(a): State<Shared>, s: Session) -> Web {
     let Some(i) = a.identity(&s).await? else {
@@ -354,8 +374,21 @@ async fn home(State(a): State<Shared>, s: Session) -> Web {
     let grants=sqlx::query_as("SELECT datetime(started,'unixepoch'),datetime(ends,'unixepoch'),reason,CASE WHEN revoked IS NOT NULL AND revoked<ends THEN 'Revoked' WHEN ends<=unixepoch() THEN 'Expired' ELSE 'Active' END FROM grants WHERE uid=? ORDER BY started DESC LIMIT 50").bind(&i.id).fetch_all(&a.db).await?;
     let active=sqlx::query_scalar("SELECT datetime(ends,'unixepoch') FROM grants WHERE uid=? AND ends>unixepoch() AND revoked IS NULL").bind(&i.id).fetch_optional(&a.db).await?.unwrap_or_default();
     let events=sqlx::query_as("SELECT datetime(at,'unixepoch'),uid,event,reason FROM audit WHERE uid=? OR ? ORDER BY rowid DESC LIMIT 100").bind(&i.id).bind(permanent).fetch_all(&a.db).await?;
+    let rules = a.policy.rules(&users);
+    let tickets = approval::tickets(&a.db, &rules, &users, &i.id).await?;
     Ok(Html(
         Home {
+            waiting: tickets.iter().any(|t| t.mine),
+            tickets,
+            quorum: rules.quorum,
+            timeout: rules.timeout,
+            fallback: rules.fallback(&i.id),
+            approvers: users
+                .iter()
+                .filter(|u| rules.voters.contains(&u.id.as_str()))
+                .map(|u| u.username.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             name: &u.username,
             csrf: i.csrf,
             allowed: r.allows(u) && !permanent,
@@ -449,6 +482,10 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         lock: Default::default(),
         rates: Default::default(),
     });
+    if a.policy.roles.admin.approval.is_some() {
+        a.policy
+            .check_directory(&a.users(&a.token().await?).await?)?;
+    }
     let worker = a.clone();
     tokio::spawn(async move {
         let mut timer = tokio::time::interval(Duration::from_secs(60));

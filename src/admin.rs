@@ -98,6 +98,7 @@ impl App {
         let _guard = self.lock.lock().await;
         let t = self.token().await?;
         let mut users = self.users(&t).await?;
+        approval::expire(&self.db).await?;
         // Persist policy changes so restoring membership cannot revive a grant.
         let mut tx = self.db.begin().await?;
         for (uid, started, ends, reason) in sqlx::query_as::<_, (String, i64, i64, String)>(

@@ -61,3 +61,9 @@ The test uses localhost ports 19411 and 19412 and a fresh Chrome profile with a 
 Run `pocket-id-elevator check-admins` every minute on a separate host or scheduler. Alert on nonzero exit **and missed runs**. This command only reads Pocket ID. Give it the same read-only policy and ISSUER, a separate client with only Users Read via MONITOR_ID and MONITOR_SECRET, and its own persistent MONITOR_DATABASE_URL (for example `sqlite:///data/observations.db?mode=rwc`). It needs no web or elevator service credentials. Do not share the elevator database.
 
 The first successful observation starts the clock. Each successful poll clears users who are no longer temporary admins. When a user has been observed as admin for longer than the configured maximum, the command logs their ID and exits unsuccessfully until cleared. Missing permanent admins and API failures also fail the check. Activity between polls is invisible, so adjacent grants can trigger an alert and pre-existing access can take a full maximum duration to detect.
+
+### Optional approval
+
+Uncomment the approval block in policy.example.yaml. Approvers can be selected by groups or user IDs. Quorum must be reachable without the requester. The documented single-approver exception allows the sole approver to elevate with step-up alone. Restrict changes to approver membership accordingly.
+
+The dashboard lists outstanding requests for eligible reviewers. Refresh to see changes. Each decision requires fresh authentication. A rejection closes the request. To change the reason or duration, cancel and resubmit. The requester activates an approved request with another fresh check before the original timeout. The grant clock starts on activation. Current membership is checked again when counting votes.

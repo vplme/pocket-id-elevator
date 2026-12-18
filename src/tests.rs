@@ -70,8 +70,8 @@ async fn lifecycle() -> Result<()> {
         minutes: 15,
         reason: "maintenance".into(),
     };
-    assert!(grant(&a.db, &r, now()).await?);
-    assert!(!grant(&a.db, &r, now()).await?);
+    assert!(grant(&mut *a.db.acquire().await?, &r, now()).await?);
+    assert!(!grant(&mut *a.db.acquire().await?, &r, now()).await?);
     sqlx::query("INSERT INTO grants VALUES('expired',0,1,'test',NULL)")
         .execute(&a.db)
         .await?;
@@ -140,7 +140,7 @@ async fn pocket_id_live() -> Result<()> {
         Ok::<_, anyhow::Error>(users.into_iter().find(|u| u.id == uid).unwrap().is_admin)
     }
     assert!(!read(&a, &token, &r.uid).await?);
-    assert!(grant(&a.db, &r, now()).await?);
+    assert!(grant(&mut *a.db.acquire().await?, &r, now()).await?);
     a.reconcile().await?;
     assert!(read(&a, &token, &r.uid).await?);
     monitor::check(&a.policy, &a.issuer).await?;
@@ -192,5 +192,93 @@ fn policy_reports_unresolved_references() -> Result<()> {
     assert_eq!(summary.warnings.len(), 2);
     assert!(summary.permanent.is_empty());
     assert_eq!(summary.groups, ["elevate-pocket-id-admin"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_lifecycle() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    sqlx::raw_sql(include_str!("schema.sql"))
+        .execute(&db)
+        .await?;
+    let users: Vec<_> = (0..3)
+        .map(|_| User {
+            id: random(),
+            username: random(),
+            is_admin: false,
+            disabled: false,
+            user_groups: None,
+        })
+        .collect();
+    let owner = &users[0].id;
+    let mut p: Policy = yaml_serde::from_str(&format!(
+        "{CONFIG}    approval:\n      approvers: {{users: [{}, {}, {}]}}\n      quorum: 2\n      timeout: 15m\n",
+        owner, users[1].id, users[2].id
+    ))?;
+    p.roles.admin.eligible.users.push(owner.clone());
+    p.validate()?;
+    p.check_directory(&users)?;
+    let submit = || {
+        Intent::Request(Request {
+            uid: owner.clone(),
+            reason: "rotate key".into(),
+            minutes: 30,
+        })
+    };
+    let run = |intent| approval::apply(&db, &p, &users, intent, now());
+    for end in ["Rejected", "Timed out", "Activated"] {
+        assert!(run(submit()).await?);
+        assert!(!run(submit()).await?);
+        let ticket: String = sqlx::query_scalar("SELECT id FROM requests WHERE state='Pending'")
+            .fetch_one(&db)
+            .await?;
+        let vote = |n: usize, approve| Intent::Vote {
+            uid: users[n].id.clone(),
+            ticket: ticket.clone(),
+            approve,
+        };
+        let activate = || Intent::Activate {
+            uid: owner.clone(),
+            ticket: ticket.clone(),
+        };
+        assert!(!run(vote(0, true)).await?);
+        assert!(run(vote(1, true)).await?);
+        assert!(!run(vote(1, true)).await?);
+        assert!(!run(activate()).await?);
+        match end {
+            "Rejected" => assert!(run(vote(2, false)).await?),
+            "Timed out" => {
+                sqlx::query("UPDATE requests SET deadline=0 WHERE id=?")
+                    .bind(&ticket)
+                    .execute(&db)
+                    .await?;
+            }
+            _ => {
+                assert!(run(vote(2, true)).await?);
+                assert!(run(activate()).await?);
+            }
+        }
+        assert!(!run(activate()).await?);
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT state FROM requests WHERE id=?")
+                .bind(ticket)
+                .fetch_one(&db)
+                .await?,
+            end
+        );
+    }
+    assert_eq!(
+        sqlx::query_as::<_, (i64, String)>("SELECT ends-started,reason FROM grants")
+            .fetch_all(&db)
+            .await?,
+        [(1800, "rotate key".into())]
+    );
+    let a = p.roles.admin.approval.as_mut().unwrap();
+    a.approvers.users.truncate(2);
+    assert!(p.check_directory(&users).is_err());
+    let a = p.roles.admin.approval.as_mut().unwrap();
+    a.approvers.users.truncate(1);
+    a.quorum = 1;
+    assert!(p.rules(&users).fallback(owner));
     Ok(())
 }

@@ -8,7 +8,8 @@ macro_rules! config {
 }
 config!(Policy {pub permanent_admins:Vec<String>,pub roles:Roles});
 config!(Roles {#[serde(rename="pocket-id-admin")] pub admin:Role});
-config!(Role {target:Target,pub eligible:Eligible,pub duration:Limits,pub step_up:Step});
+config!(Role {target:Target,pub eligible:Eligible,pub duration:Limits,pub step_up:Step,pub approval:Option<Approval>});
+config!(Approval {pub approvers:Eligible,pub quorum:usize,#[serde(with="humantime_serde")]pub timeout:Duration});
 config!(Target { kind: Kind });
 #[derive(Deserialize)]
 enum Kind {
@@ -53,6 +54,35 @@ impl Policy {
                 && r.step_up.max_age.subsec_nanos() == 0,
             "invalid max_age"
         );
+        if let Some(a) = &r.approval {
+            ensure!(
+                a.quorum > 0
+                    && a.timeout.as_secs() > 0
+                    && a.timeout.as_secs() <= i64::MAX as u64 / 2,
+                "invalid approval rules"
+            );
+            for id in &a.approvers.users {
+                ensure!(
+                    uuid::Uuid::parse_str(id)?.to_string() == *id,
+                    "canonical approver ID required"
+                );
+            }
+            ensure!(
+                a.approvers.groups.iter().all(|g| !g.trim().is_empty()),
+                "empty approver group"
+            );
+            if a.approvers.groups.is_empty() {
+                ensure!(
+                    a.approvers
+                        .users
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        >= a.quorum,
+                    "unreachable quorum"
+                );
+            }
+        }
         Ok(())
     }
 }
@@ -63,12 +93,17 @@ impl Role {
             .filter(|m| Duration::from_secs(m * 60) <= self.duration.max)
     }
     pub fn allows(&self, u: &User) -> bool {
+        self.eligible.allows(u)
+    }
+}
+impl Eligible {
+    pub fn allows(&self, u: &User) -> bool {
         !u.disabled
-            && (self.eligible.users.contains(&u.id)
+            && (self.users.contains(&u.id)
                 || u.user_groups
                     .iter()
                     .flatten()
-                    .any(|g| self.eligible.groups.contains(&g.name)))
+                    .any(|g| self.groups.contains(&g.name)))
     }
 }
 

@@ -5,3 +5,7 @@ roles:
     eligible: { groups: [elevate-pocket-id-admin], users: [] }
     duration: { default: 15m, max: 60m }
     step_up: { method: pocket-id-passkey, max_age: 5m }
+    # approval:
+    #   approvers: { groups: [elevation-approvers] }
+    #   quorum: 1
+    #   timeout: 15m

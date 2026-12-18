@@ -10,16 +10,30 @@
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}">
 {% if !active.is_empty() %}
 <h2>Grant active until {{active}} UTC</h2><button name="action" value="end">End now</button>
+{% else if waiting %}<h2>Request submitted</h2><button name="action" value="end">Cancel request</button>
 {% else if allowed %}
 <h2>Request temporary access</h2>
+{% if fallback %}<p>You are the only approver. Step-up alone applies.</p>{% else if quorum>0 %}<p>Requires {{quorum}} approval(s). Return here to activate after approval.</p>{% endif %}
 <label>Duration<select name="minutes">{% for m in minutes %}<option value="{{m}}" {% if *m==default %}selected{% endif %}>{{m}} minutes</option>{% endfor %}</select></label>
 <label>Reason<input name="reason" placeholder="What needs admin access?" required maxlength="500"></label>
 <button name="action" value="request">Verify with Pocket ID →</button>
 {% else %}This account cannot request temporary admin access.{% endif %}
 </form></section>
+{% if !tickets.is_empty() %}
+<section><h2>Approvals</h2>
+{% for t in tickets %}
+<article><b>{{t.name}} · Pocket ID admin · {{t.minutes}} min</b>
+<p>{{t.reason}}</p><p>{{t.state}} · {{t.count}} of {{quorum}} approvals · Until {{t.deadline}} UTC</p>
+<form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="ticket" value="{{t.id}}">
+{% if t.vote %}<button name="action" value="approve">Approve</button> <button class="danger" name="action" value="reject">Reject</button>
+{% else if t.mine && t.state=="Approved" && t.count>=quorum %}<button name="action" value="activate">Activate</button>{% endif %}
+</form></article>
+{% endfor %}</section>
+{% endif %}
 <details>
 <summary>Effective policy</summary>
 <p>Each request requires a fresh Pocket ID passkey check within {{age}} seconds.</p>
+{% if quorum>0 %}<p>Approvers · {{approvers}}</p><p>Quorum {{quorum}} · Request timeout {{timeout}} seconds</p>{% endif %}
 <p>Default {{default}} minutes · Maximum {{maximum}} minutes</p>
 {% if !policy.groups.is_empty() %}<b>Eligible groups</b><ul>
 {% for group in policy.groups %}<li>{{group}}</li>{% endfor %}</ul>{% endif %}

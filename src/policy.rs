@@ -6,7 +6,8 @@ macro_rules! config {
  pub struct $name {$($body)*}
  }
 }
-config!(Policy {pub permanent_admins:Vec<String>,pub roles:Roles});
+config!(Policy {pub permanent_admins:Vec<String>,pub roles:Roles,#[serde(default)] pub passkey_resets:Vec<Reset>});
+config!(Reset {pub user:String,pub requested:String});
 config!(Roles {#[serde(rename="pocket-id-admin")] pub admin:Role});
 config!(Role {target:Target,pub eligible:Eligible,pub duration:Limits,pub step_up:Step,pub approval:Option<Approval>});
 config!(Approval {pub approvers:Eligible,pub quorum:usize,#[serde(with="humantime_serde")]pub timeout:Duration});
@@ -23,11 +24,20 @@ config!(Step {method:Method,#[serde(with="humantime_serde")]pub max_age:Duration
 enum Method {
     #[serde(rename = "pocket-id-passkey")]
     Pocket,
+    #[serde(rename = "separate-passkey")]
+    Separate,
 }
 impl Policy {
     pub fn validate(&self) -> Result<()> {
         let r = &self.roles.admin;
-        let (Kind::Admin, Method::Pocket) = (&r.target.kind, &r.step_up.method);
+        let Kind::Admin = &r.target.kind;
+        for reset in &self.passkey_resets {
+            ensure!(
+                uuid::Uuid::parse_str(&reset.user)?.to_string() == reset.user,
+                "canonical reset ID required"
+            );
+            reset.timestamp()?;
+        }
         ensure!(
             !self.permanent_admins.is_empty(),
             "permanent_admins required"
@@ -86,7 +96,19 @@ impl Policy {
         Ok(())
     }
 }
+impl Reset {
+    pub fn timestamp(&self) -> Result<i64> {
+        Ok(time::OffsetDateTime::parse(
+            &self.requested,
+            &time::format_description::well_known::Rfc3339,
+        )?
+        .unix_timestamp())
+    }
+}
 impl Role {
+    pub fn separate(&self) -> bool {
+        matches!(self.step_up.method, Method::Separate)
+    }
     pub fn minutes(&self) -> impl Iterator<Item = u64> + '_ {
         [15, 30, 60]
             .into_iter()

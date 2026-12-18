@@ -22,6 +22,7 @@ use tower_sessions::{Expiry, Session, SessionManagerLayer, cookie::SameSite};
 mod admin;
 mod approval;
 use approval::Intent;
+mod keys;
 mod monitor;
 mod policy;
 mod sessions;
@@ -137,6 +138,12 @@ impl App {
         Ok((!invalid).then_some(i))
     }
     async fn start(&self, s: Session, request: Option<Intent>) -> Web {
+        if request.is_some() && self.policy.roles.admin.separate() {
+            let Some(i) = self.identity(&s).await? else {
+                return denied();
+            };
+            return keys::begin(self, &s, &i, request, None, false).await;
+        }
         if self.limited(request.is_none()) {
             return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
         }
@@ -212,7 +219,7 @@ async fn finish(State(a): State<Shared>, s: Session, Form(c): Form<Callback>) ->
         return denied();
     }
     if let Some(r) = f.request {
-        if r.uid() != id || !a.identity(&s).await?.is_some_and(|i| i.id == id) {
+        if role.separate() || r.uid() != id || !a.identity(&s).await?.is_some_and(|i| i.id == id) {
             return denied();
         }
         {
@@ -296,6 +303,12 @@ async fn action(State(a): State<Shared>, s: Session, Form(f): Form<Action>) -> W
             };
             return a.start(s, Some(intent)).await;
         }
+        "add-key" | "add-hardware" | "remove-key" => {
+            if f.action == "remove-key" && f.ticket.is_none() {
+                return denied();
+            }
+            return keys::begin(&a, &s, &i, None, f.ticket, f.action == "add-hardware").await;
+        }
         "logout" => s.flush().await?,
         "end" | "panic" => {
             let panic = f.action == "panic";
@@ -353,6 +366,8 @@ struct Home<'a> {
     admin: bool,
     events: Vec<(String, String, String, String)>,
     grants: Vec<(String, String, String, String)>,
+    separate: bool,
+    keys: Vec<(String, String)>,
     healthy: bool,
     quorum: usize,
     timeout: i64,
@@ -401,6 +416,11 @@ async fn home(State(a): State<Shared>, s: Session) -> Web {
             admin: u.is_admin,
             events,
             grants,
+            separate: r.separate(),
+            keys: sqlx::query_as("SELECT id,label FROM passkeys WHERE uid=? ORDER BY rowid")
+                .bind(&i.id)
+                .fetch_all(&a.db)
+                .await?,
             healthy: now() - a.last.load(Ordering::Relaxed) < 120,
         }
         .render()?,
@@ -486,6 +506,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         a.policy
             .check_directory(&a.users(&a.token().await?).await?)?;
     }
+    keys::resets(&a.db, &a.policy, now()).await?;
     let worker = a.clone();
     tokio::spawn(async move {
         let mut timer = tokio::time::interval(Duration::from_secs(60));
@@ -505,6 +526,16 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         .with_expiry(Expiry::OnInactivity(time::Duration::minutes(10)));
     let mut web = Router::new()
         .route("/", get(home).post(action))
+        .route("/passkey", axum::routing::post(keys::finish))
+        .route(
+            "/passkey.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("passkey.js"),
+                )
+            }),
+        )
         .route("/callback", get(callback).post(finish))
         .route(
             "/style.css",
@@ -514,7 +545,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         .layer(tower_http::limit::RequestBodyLimitLayer::new(16384))
         .with_state(a.clone());
     let csp = format!(
-        "default-src 'none'; style-src 'self'; form-action 'self' {}; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; form-action 'self' {}; frame-ancestors 'none'; base-uri 'none'",
         a.issuer
     );
     for (key, value) in [

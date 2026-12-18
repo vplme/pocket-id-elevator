@@ -173,7 +173,12 @@ async fn pocket_id_live() -> Result<()> {
 #[tokio::test]
 #[ignore = "loopback browser fixture"]
 async fn browser_fixture() -> Result<()> {
-    let mut policy: Policy = yaml_serde::from_str(CONFIG)?;
+    let mut config = CONFIG.to_string();
+    if env::var("BROWSER_TEST").as_deref() == Ok("v2") {
+        config = config.replace("pocket-id-passkey", "separate-passkey");
+        config.push_str(&format!("    approval:\n      approvers: {{users: [{}]}}\n      quorum: 1\n      timeout: 15m\n",required("TEST_ROOT")?));
+    }
+    let mut policy: Policy = yaml_serde::from_str(&config)?;
     policy.permanent_admins = vec![required("TEST_ROOT")?];
     policy.validate()?;
     serve(
@@ -280,5 +285,54 @@ async fn approval_lifecycle() -> Result<()> {
     a.approvers.users.truncate(1);
     a.quorum = 1;
     assert!(p.rules(&users).fallback(owner));
+    Ok(())
+}
+
+#[tokio::test]
+async fn passkey_reset_is_scoped_recent_and_once_only() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    sqlx::raw_sql(include_str!("schema.sql"))
+        .execute(&db)
+        .await?;
+    let uid = random();
+    let config = format!(
+        "{}\npasskey_resets:\n  - user: {uid}\n    requested: 2026-12-18T10:00:00Z\n",
+        CONFIG.replace("pocket-id-passkey", "separate-passkey")
+    );
+    let policy: Policy = yaml_serde::from_str(&config)?;
+    policy.validate()?;
+    let at = policy.passkey_resets[0].timestamp()?;
+    let add = || {
+        sqlx::query("INSERT INTO passkeys VALUES('key',?,'label','credential','data')")
+            .bind(&uid)
+            .execute(&db)
+    };
+    let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM passkeys").fetch_one(&db);
+    add().await?;
+    sqlx::query("INSERT INTO grants VALUES(?,unixepoch(),unixepoch()+900,'test',NULL)")
+        .bind(&uid)
+        .execute(&db)
+        .await?;
+    for stale in [at - 1, at + 86400] {
+        keys::resets(&db, &policy, stale).await?;
+        assert_eq!(count().await?, 1);
+    }
+    keys::resets(&db, &policy, at + 5).await?;
+    assert_eq!(count().await?, 0);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM grants WHERE revoked IS NULL")
+            .fetch_one(&db)
+            .await?,
+        0
+    );
+    add().await?;
+    keys::resets(&db, &policy, at + 10).await?;
+    assert_eq!(count().await?, 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit WHERE event='Passkey reset'")
+            .fetch_one(&db)
+            .await?,
+        1
+    );
     Ok(())
 }

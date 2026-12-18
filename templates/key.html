@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Separate passkey · Elevator</title><link rel="stylesheet" href="/style.css">
+<main><small>POCKET ID / ELEVATOR</small>
+<h1>{% if register %}Register a passkey{% else %}Verify your passkey{% endif %}</h1>
+<form method="post" action="/passkey" data-options="{{options}}" data-register="{{register}}">
+<input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="response">
+<button type="button">Continue with separate passkey</button>
+<p role="status"></p><a href="/">Cancel</a>
+</form></main><script src="/passkey.js"></script></html>

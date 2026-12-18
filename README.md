@@ -1,6 +1,6 @@
 # Pocket ID Elevator
 
-A single-instance Rust service for temporary Pocket ID v3 admin access. It uses server-rendered forms, a server-side session and SQLite. Only the v1 admin role is supported.
+A single-instance Rust service for temporary Pocket ID v3 admin access. It uses server-rendered forms, a server-side session and SQLite. The Pocket ID admin role supports optional approvals and separate WebAuthn passkeys.
 
 **Use a disposable staging instance first.** On startup and every minute, the worker demotes every admin outside the permanent list who lacks a current eligible grant. It also runs after grant changes. It never restores permanent admins. If any listed account is missing, disabled or no longer an admin, reconciliation stops, including expiry. Investigate health failures immediately.
 
@@ -41,7 +41,7 @@ In staging, sign in, request 15 minutes with a reason, verify a new passkey chal
 
 The callback uses a same-site Continue form to retain Strict cookies after cross-site redirects. Sessions are held in memory and disappear on restart. Grant times are UTC. The dashboard shows recorded grants, which may temporarily differ from Pocket ID. Expiry is enforced on the next successful reconciliation. Downtime or API failures extend actual access. Failed emergency session revocation needs manual follow-up. Demotion cannot undo actions taken while elevated or remove credentials created during that window.
 
-Approvals, separate WebAuthn registration, downstream groups and CLI access are deferred.
+Downstream group elevation and the elevation CLI are deferred.
 
 Run `python3 test-pocket-id.py` with Docker and port 19411 available for an isolated Pocket ID v3.2.0 test. It provisions disposable accounts and a service client, tests discovery, group eligibility, promotion, simulated expiry, permanent admin protection and the session deletion response, then stops the container. It bypasses interactive login and does not create a browser session.
 
@@ -66,4 +66,22 @@ The first successful observation starts the clock. Each successful poll clears u
 
 Uncomment the approval block in policy.example.yaml. Approvers can be selected by groups or user IDs. Quorum must be reachable without the requester. The documented single-approver exception allows the sole approver to elevate with step-up alone. Restrict changes to approver membership accordingly.
 
-The dashboard lists outstanding requests for eligible reviewers. Refresh to see changes. Each decision requires fresh authentication. A rejection closes the request. To change the reason or duration, cancel and resubmit. The requester activates an approved request with another fresh check before the original timeout. The grant clock starts on activation. Current membership is checked again when counting votes.
+The dashboard lists outstanding requests for eligible reviewers. Refresh to see changes. Each decision requires fresh authentication using the role’s step-up method. A rejection closes the request. To change the reason or duration, cancel and resubmit. The requester activates an approved request with another fresh check before the original timeout. The grant clock starts on activation. Current membership is checked again when counting votes.
+
+### Separate passkeys
+
+Set the role's `step_up.method` to `separate-passkey` and restart. Use a dedicated HTTPS hostname distinct from Pocket ID. The hostname is the WebAuthn relying party ID. Changing it requires re-enrollment. Use a modern browser with WebAuthn JSON conversion support. Pocket ID still authenticates dashboard sessions. The separate key verifies requests, votes and activation.
+
+Eligible users and reviewers should enroll immediately after signing in. The first registration trusts the fresh Pocket ID session. Anyone controlling that sign-in could enroll first. Additional registrations and removals require a current key. Add security key requests a cross-platform authenticator, without hardware attestation. Regular passkeys may sync across devices. The last credential cannot be removed through the UI.
+
+To reset a user, include this top-level entry with their UUID and a current UTC timestamp, then restart.
+
+```yaml
+passkey_resets:
+  - user: "22222222-2222-4222-8222-222222222222"
+    requested: 2026-12-18T10:00:00Z
+```
+
+Future entries and entries 24 hours old or older are ignored. SQLite records applied user/timestamp pairs. Under separate-passkey policy a reset also revokes the user's current grant and cancels open requests they submitted or voted on. Remove completed entries in the next policy review. Back up the database securely.
+
+Run `BROWSER_TEST=v2 python3 test-pocket-id.py` for two-user browser integration with virtual authenticators. The loopback fixture uses two ports on localhost. Use separate hostnames in deployment.

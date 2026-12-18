@@ -11,14 +11,26 @@
 {% if !active.is_empty() %}
 <h2>Grant active until {{active}} UTC</h2><button name="action" value="end">End now</button>
 {% else if waiting %}<h2>Request submitted</h2><button name="action" value="end">Cancel request</button>
+{% else if separate && keys.is_empty() %}<p>Register a separate passkey below before requesting access or reviewing requests.</p>
 {% else if allowed %}
 <h2>Request temporary access</h2>
 {% if fallback %}<p>You are the only approver. Step-up alone applies.</p>{% else if quorum>0 %}<p>Requires {{quorum}} approval(s). Return here to activate after approval.</p>{% endif %}
 <label>Duration<select name="minutes">{% for m in minutes %}<option value="{{m}}" {% if *m==default %}selected{% endif %}>{{m}} minutes</option>{% endfor %}</select></label>
 <label>Reason<input name="reason" placeholder="What needs admin access?" required maxlength="500"></label>
-<button name="action" value="request">Verify with Pocket ID →</button>
+<button name="action" value="request">{% if separate %}Verify with separate passkey{% else %}Verify with Pocket ID →{% endif %}</button>
 {% else %}This account cannot request temporary admin access.{% endif %}
 </form></section>
+{% if separate %}
+<details {% if keys.is_empty() %}open{% endif %}><summary>Separate passkeys</summary>
+<p>Enroll your first passkey just after signing in. Additional keys and removals require an existing passkey. Only a policy reset can remove the last one.</p>
+{% for (id,label) in keys %}
+<form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="ticket" value="{{id}}">
+{{label}} {% if keys.len()>1 %}<button class="quiet" name="action" value="remove-key">Remove</button>{% endif %}</form>
+{% endfor %}
+<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">
+<button name="action" value="add-key">Add passkey</button> <button name="action" value="add-hardware">Add security key</button>
+</form></details>
+{% endif %}
 {% if !tickets.is_empty() %}
 <section><h2>Approvals</h2>
 {% for t in tickets %}
@@ -32,7 +44,7 @@
 {% endif %}
 <details>
 <summary>Effective policy</summary>
-<p>Each request requires a fresh Pocket ID passkey check within {{age}} seconds.</p>
+<p>Each request requires a fresh {% if separate %}separate{% else %}Pocket ID{% endif %} passkey check within {{age}} seconds.</p>
 {% if quorum>0 %}<p>Approvers · {{approvers}}</p><p>Quorum {{quorum}} · Request timeout {{timeout}} seconds</p>{% endif %}
 <p>Default {{default}} minutes · Maximum {{maximum}} minutes</p>
 {% if !policy.groups.is_empty() %}<b>Eligible groups</b><ul>

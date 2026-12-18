@@ -21,3 +21,11 @@ END;
 CREATE TRIGGER IF NOT EXISTS request_changed AFTER UPDATE OF state ON requests BEGIN
  INSERT INTO audit VALUES(unixepoch(),new.uid,new.state||' · '||new.id,new.reason);
 END;
+
+CREATE TABLE IF NOT EXISTS passkeys(
+ id TEXT PRIMARY KEY, uid TEXT NOT NULL, label TEXT NOT NULL,
+ credential TEXT UNIQUE NOT NULL, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS keys_by_owner ON passkeys(uid);
+CREATE TABLE IF NOT EXISTS resets(uid TEXT, requested INTEGER, PRIMARY KEY(uid,requested));
+CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, expires INTEGER NOT NULL);

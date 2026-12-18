@@ -1,0 +1,128 @@
+use super::*;
+#[derive(Deserialize)]
+pub struct Group {
+    pub name: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct User {
+    pub id: String,
+    pub username: String,
+    pub is_admin: bool,
+    pub disabled: bool,
+    pub user_groups: Option<Vec<Group>>,
+}
+#[derive(Deserialize)]
+struct Token {
+    access_token: String,
+}
+#[derive(Deserialize)]
+struct Page {
+    data: Option<Vec<User>>,
+    pagination: Pages,
+}
+#[derive(Deserialize)]
+struct Pages {
+    #[serde(rename = "totalPages")]
+    total: i64,
+}
+impl App {
+    pub async fn token(&self) -> Result<String> {
+        let resource = format!("{}/api", self.issuer);
+        Ok(self
+            .http
+            .post(format!("{resource}/oidc/token"))
+            .basic_auth(&self.service, Some(&self.secret))
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("resource", resource.as_str()),
+            ])
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Token>()
+            .await?
+            .access_token)
+    }
+    pub fn users_url(&self) -> String {
+        format!("{}/api/admin/users", self.issuer)
+    }
+    pub async fn users(&self, t: &str) -> Result<Vec<User>> {
+        let mut users = vec![];
+        for n in 1..=10000 {
+            let p = self
+                .http
+                .get(self.users_url())
+                .bearer_auth(t)
+                .query(&[("pagination[page]", n)])
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Page>()
+                .await?;
+            users.extend(p.data.unwrap_or_default());
+            if n >= p.pagination.total {
+                ensure!(
+                    self.policy.permanent_admins.iter().all(|id| users
+                        .iter()
+                        .any(|u| u.id == *id && u.is_admin && !u.disabled)),
+                    "missing active permanent admin"
+                );
+                return Ok(users);
+            }
+        }
+        anyhow::bail!("pagination limit")
+    }
+    pub async fn reconcile(&self) -> Result<()> {
+        let _guard = self.lock.lock().await;
+        let t = self.token().await?;
+        let mut users = self.users(&t).await?;
+        users.sort_by_key(|u| !u.is_admin);
+        let mut failed = false;
+        for u in users {
+            if self.policy.permanent_admins.contains(&u.id) {
+                continue;
+            }
+            let grant=sqlx::query_as::<_,(i64,String)>("SELECT ends,reason FROM grants WHERE uid=? AND revoked IS NULL ORDER BY ends DESC LIMIT 1").bind(&u.id).fetch_optional(&self.db).await?;
+            let desired =
+                self.policy.roles.admin.allows(&u) && grant.as_ref().is_some_and(|g| g.0 > now());
+            if desired == u.is_admin {
+                continue;
+            }
+            let reason = if desired {
+                grant.unwrap().1
+            } else {
+                "No active eligible grant".into()
+            };
+            let event = if desired { "Promote" } else { "Demote" };
+            self.audit(&u.id, &format!("{event} requested"), &reason)
+                .await?;
+            let result = self
+                .http
+                .patch(format!("{}/{}", self.users_url(), u.id))
+                .bearer_auth(&t)
+                .json(&std::collections::HashMap::from([("isAdmin", desired)]))
+                .send()
+                .await
+                .and_then(|r| r.error_for_status());
+            if !result.is_ok_and(|r| r.status().is_success()) {
+                failed = true;
+                self.audit(&u.id, "Change failed", &reason).await?;
+            } else {
+                self.audit(&u.id, event, &reason).await?;
+            }
+        }
+        ensure!(!failed, "admin change failed");
+        self.last.store(now(), Ordering::Relaxed);
+        Ok(())
+    }
+    pub async fn audit(&self, id: &str, event: &str, reason: &str) -> Result<()> {
+        sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,?,?)")
+            .bind(id)
+            .bind(event)
+            .bind(reason)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+}

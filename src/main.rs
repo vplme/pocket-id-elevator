@@ -1,0 +1,505 @@
+use anyhow::{Context, Result, ensure};
+use askama::Template;
+use axum::{
+    Form, Router,
+    extract::{Query, State},
+    http::{HeaderValue, StatusCode},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::get,
+};
+use openidconnect::{core::*, *};
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use std::{
+    env,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer, cookie::SameSite};
+mod admin;
+mod policy;
+use admin::User;
+use policy::Policy;
+type Shared = Arc<App>;
+struct App {
+    policy: Policy,
+    db: SqlitePool,
+    http: reqwest::Client,
+    issuer: String,
+    service: String,
+    secret: String,
+    provider: CoreProviderMetadata,
+    client: String,
+    password: String,
+    callback: RedirectUrl,
+    lock: tokio::sync::Mutex<()>,
+    last: AtomicI64,
+    rates: std::sync::Mutex<(i64, u32, u32)>,
+}
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+fn random() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+struct Error(anyhow::Error);
+impl<E: Into<anyhow::Error>> From<E> for Error {
+    fn from(e: E) -> Self {
+        Self(e.into())
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        tracing::warn!(category=%self.0.chain().count(),"request failed");
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Operation could not be confirmed. Check your grants and Pocket ID.",
+        )
+            .into_response()
+    }
+}
+type Web = Result<Response, Error>;
+fn denied() -> Web {
+    Ok((
+        StatusCode::FORBIDDEN,
+        "Request denied or expired. Return to the home page and retry.",
+    )
+        .into_response())
+}
+#[derive(Serialize, Deserialize)]
+struct Identity {
+    id: String,
+    csrf: String,
+    issued: i64,
+}
+#[derive(Serialize, Deserialize)]
+struct Request {
+    uid: String,
+    minutes: u64,
+    reason: String,
+}
+#[derive(Serialize, Deserialize)]
+struct Flow {
+    state: String,
+    nonce: String,
+    verifier: String,
+    started: i64,
+    request: Option<Request>,
+}
+impl App {
+    fn limited(&self, login: bool) -> bool {
+        let mut counts = self.rates.lock().unwrap();
+        if counts.0 != now() / 60 {
+            *counts = (now() / 60, 0, 0)
+        }
+        let count = if login { &mut counts.1 } else { &mut counts.2 };
+        *count += 1;
+        *count > 60
+    }
+    fn oidc(
+        &self,
+    ) -> CoreClient<
+        EndpointSet,
+        EndpointNotSet,
+        EndpointNotSet,
+        EndpointNotSet,
+        EndpointMaybeSet,
+        EndpointMaybeSet,
+    > {
+        CoreClient::from_provider_metadata(
+            self.provider.clone(),
+            ClientId::new(self.client.clone()),
+            Some(ClientSecret::new(self.password.clone())),
+        )
+        .set_redirect_uri(self.callback.clone())
+    }
+    async fn identity(&self, s: &Session) -> Result<Option<Identity>> {
+        let Some(i) = s.get::<Identity>("identity").await? else {
+            return Ok(None);
+        };
+        let invalid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event='Panic' AND at>=?)",
+        )
+        .bind(&i.id)
+        .bind(i.issued)
+        .fetch_one(&self.db)
+        .await?;
+        Ok((!invalid).then_some(i))
+    }
+    async fn start(&self, s: Session, request: Option<Request>) -> Web {
+        if self.limited(request.is_none()) {
+            return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
+        }
+        let (challenge, v) = PkceCodeChallenge::new_random_sha256();
+        let (url, state, nonce) = self
+            .oidc()
+            .authorize_url(
+                CoreAuthenticationFlow::AuthorizationCode,
+                CsrfToken::new_random,
+                Nonce::new_random,
+            )
+            .add_prompt(CoreAuthPrompt::Login)
+            .set_max_age(self.policy.roles.admin.step_up.max_age)
+            .set_pkce_challenge(challenge)
+            .url();
+        s.insert(
+            "flow",
+            Flow {
+                state: state.secret().clone(),
+                nonce: nonce.secret().clone(),
+                verifier: v.secret().clone(),
+                started: now(),
+                request,
+            },
+        )
+        .await?;
+        Ok(Redirect::to(url.as_str()).into_response())
+    }
+}
+#[derive(Deserialize, Template)]
+#[template(path = "callback.html")]
+struct Callback {
+    state: String,
+    code: String,
+}
+async fn callback(Query(c): Query<Callback>) -> Web {
+    Ok(Html(c.render()?).into_response())
+}
+fn fresh(auth: i64, start: i64, current: i64, max: i64) -> bool {
+    auth >= start && auth <= current && current - auth <= max && current - start <= 300
+}
+async fn finish(State(a): State<Shared>, s: Session, Form(c): Form<Callback>) -> Web {
+    let Some(f) = s.get::<Flow>("flow").await? else {
+        return denied();
+    };
+    if c.state != f.state || now() - f.started > 300 {
+        return denied();
+    }
+    s.remove::<Flow>("flow").await?;
+    let client = a.oidc();
+    let tokens = client
+        .exchange_code(AuthorizationCode::new(c.code))?
+        .set_pkce_verifier(PkceCodeVerifier::new(f.verifier))
+        .request_async(&a.http)
+        .await
+        .map_err(|_| anyhow::anyhow!("exchange"))?;
+    let claims = tokens
+        .id_token()
+        .context("missing token")?
+        .claims(&client.id_token_verifier(), &Nonce::new(f.nonce))?;
+    let id = claims.subject().as_str().to_owned();
+    let auth = claims
+        .auth_time()
+        .context("auth_time required")?
+        .timestamp();
+    let role = &a.policy.roles.admin;
+    if !fresh(
+        auth,
+        f.started,
+        now(),
+        role.step_up.max_age.as_secs() as i64,
+    ) {
+        return denied();
+    }
+    if let Some(r) = f.request {
+        if r.uid != id || !a.identity(&s).await?.is_some_and(|i| i.id == id) {
+            return denied();
+        }
+        {
+            let _guard = a.lock.lock().await;
+            let users = a.users(&a.token().await?).await?;
+            if !users.iter().any(|u| u.id == id && role.allows(u))
+                || a.policy.permanent_admins.contains(&id)
+                || !fresh(
+                    auth,
+                    f.started,
+                    now(),
+                    role.step_up.max_age.as_secs() as i64,
+                )
+            {
+                return denied();
+            }
+            if !grant(&a.db, &r, f.started).await? {
+                return denied();
+            }
+        }
+        a.reconcile().await?;
+    }
+    s.cycle_id().await?;
+    s.insert(
+        "identity",
+        Identity {
+            id,
+            csrf: random(),
+            issued: f.started,
+        },
+    )
+    .await?;
+    Ok(Redirect::to("/").into_response())
+}
+async fn grant(db: &SqlitePool, r: &Request, started: i64) -> Result<bool> {
+    Ok(sqlx::query("INSERT INTO grants SELECT ?,unixepoch(),unixepoch()+?,?,NULL WHERE NOT EXISTS(SELECT 1 FROM grants WHERE uid=? AND revoked IS NULL AND ends>unixepoch()) AND NOT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event='Panic' AND at>=?)").bind(&r.uid).bind((r.minutes*60)as i64).bind(&r.reason).bind(&r.uid).bind(&r.uid).bind(started).execute(db).await?.rows_affected()==1)
+}
+#[derive(Deserialize)]
+struct Action {
+    csrf: String,
+    action: String,
+    minutes: Option<u64>,
+    reason: Option<String>,
+}
+async fn action(State(a): State<Shared>, s: Session, Form(f): Form<Action>) -> Web {
+    let Some(i) = a.identity(&s).await? else {
+        return denied();
+    };
+    if i.csrf != f.csrf {
+        return denied();
+    }
+    match f.action.as_str() {
+        "request" => {
+            let minutes = f.minutes.unwrap_or_default();
+            let reason = f.reason.unwrap_or_default().trim().to_owned();
+            if !a.policy.roles.admin.minutes().any(|m| m == minutes)
+                || reason.is_empty()
+                || reason.len() > 500
+            {
+                return denied();
+            }
+            return a
+                .start(
+                    s,
+                    Some(Request {
+                        uid: i.id,
+                        minutes,
+                        reason,
+                    }),
+                )
+                .await;
+        }
+        "logout" => s.flush().await?,
+        "end" | "panic" => {
+            let panic = f.action == "panic";
+            {
+                let _guard = a.lock.lock().await;
+                let mut tx = a.db.begin().await?;
+                sqlx::query("UPDATE grants SET revoked=unixepoch() WHERE uid=? AND revoked IS NULL AND ends>unixepoch()").bind(&i.id).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,?,?)")
+                    .bind(&i.id)
+                    .bind(if panic { "Panic" } else { "End now" })
+                    .bind("User requested")
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+            }
+            let sync = a.reconcile().await;
+            if panic {
+                s.flush().await?;
+                let response = a
+                    .http
+                    .delete(format!("{}/{}/sessions", a.users_url(), i.id))
+                    .bearer_auth(a.token().await?)
+                    .send()
+                    .await?;
+                if !response.status().is_success() {
+                    return Ok((
+                        StatusCode::BAD_GATEWAY,
+                        "Global sign-out failed. Revoke sessions in Pocket ID.",
+                    )
+                        .into_response());
+                }
+                a.audit(&i.id, "Sessions revoked", "Panic").await?;
+                sync?;
+                return Ok(Html("Sessions revoked. <a href='/'>Sign in</a>").into_response());
+            }
+            sync?;
+        }
+        _ => return denied(),
+    }
+    Ok(Redirect::to("/").into_response())
+}
+#[derive(Template)]
+#[template(path = "home.html")]
+struct Home<'a> {
+    name: &'a str,
+    csrf: String,
+    allowed: bool,
+    active: String,
+    minutes: Vec<u64>,
+    default: u64,
+    age: u64,
+    groups: String,
+    people: String,
+    events: Vec<(String, String, String, String)>,
+    grants: Vec<(String, String, String, String)>,
+    healthy: bool,
+}
+async fn home(State(a): State<Shared>, s: Session) -> Web {
+    let Some(i) = a.identity(&s).await? else {
+        return a.start(s, None).await;
+    };
+    let users = a.users(&a.token().await?).await?;
+    let Some(u) = users.iter().find(|u| u.id == i.id && !u.disabled) else {
+        return denied();
+    };
+    let r = &a.policy.roles.admin;
+    let permanent = a.policy.permanent_admins.contains(&i.id);
+    let grants=sqlx::query_as("SELECT datetime(started,'unixepoch'),datetime(ends,'unixepoch'),reason,CASE WHEN revoked IS NOT NULL THEN 'Revoked' WHEN ends<=unixepoch() THEN 'Expired' ELSE 'Active' END FROM grants WHERE uid=? ORDER BY started DESC LIMIT 50").bind(&i.id).fetch_all(&a.db).await?;
+    let active=sqlx::query_scalar("SELECT datetime(ends,'unixepoch') FROM grants WHERE uid=? AND ends>unixepoch() AND revoked IS NULL").bind(&i.id).fetch_optional(&a.db).await?.unwrap_or_default();
+    let events=sqlx::query_as("SELECT datetime(at,'unixepoch'),uid,event,reason FROM audit WHERE uid=? OR ? ORDER BY rowid DESC LIMIT 100").bind(&i.id).bind(permanent).fetch_all(&a.db).await?;
+    let people = r
+        .eligible
+        .users
+        .iter()
+        .map(|id| {
+            users
+                .iter()
+                .find(|u| u.id == *id)
+                .map_or_else(|| format!("{id} (unknown)"), |u| u.username.clone())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(Html(
+        Home {
+            name: &u.username,
+            csrf: i.csrf,
+            allowed: r.allows(u) && !permanent,
+            active,
+            minutes: r.minutes().collect(),
+            default: r.duration.default.as_secs() / 60,
+            age: r.step_up.max_age.as_secs(),
+            groups: r.eligible.groups.join(", "),
+            people,
+            events,
+            grants,
+            healthy: now() - a.last.load(Ordering::Relaxed) < 120,
+        }
+        .render()?,
+    )
+    .into_response())
+}
+async fn health(State(a): State<Shared>) -> StatusCode {
+    if now() - a.last.load(Ordering::Relaxed) < 120 {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+async fn metrics(State(a): State<Shared>) -> String {
+    format!(
+        "elevator_last_success_seconds {}\n",
+        a.last.load(Ordering::Relaxed)
+    )
+}
+fn required(key: &str) -> Result<String> {
+    env::var(key)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .with_context(|| format!("missing {key}"))
+}
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt().json().init();
+    let policy: Policy = yaml_serde::from_str(&std::fs::read_to_string(
+        env::var("POLICY").unwrap_or("policy.yaml".into()),
+    )?)?;
+    policy.validate()?;
+    let issuer = required("ISSUER")?;
+    let origin = required("ORIGIN")?;
+    for url in [&issuer, &origin] {
+        ensure!(
+            url.starts_with("https://")
+                && reqwest::Url::parse(url)?.origin().ascii_serialization() == *url,
+            "HTTPS origin without trailing slash required"
+        )
+    }
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let provider =
+        CoreProviderMetadata::discover_async(IssuerUrl::new(issuer.clone())?, &http).await?;
+    let db = SqlitePool::connect(
+        &env::var("DATABASE_URL").unwrap_or("sqlite://elevator.db?mode=rwc".into()),
+    )
+    .await?;
+    sqlx::raw_sql(include_str!("schema.sql"))
+        .execute(&db)
+        .await?;
+    let a = Arc::new(App {
+        policy,
+        db,
+        http,
+        issuer,
+        provider,
+        service: required("SERVICE_ID")?,
+        secret: required("SERVICE_SECRET")?,
+        client: required("CLIENT_ID")?,
+        password: required("CLIENT_SECRET")?,
+        callback: RedirectUrl::new(format!("{origin}/callback"))?,
+        last: AtomicI64::new(0),
+        lock: Default::default(),
+        rates: Default::default(),
+    });
+    let worker = a.clone();
+    tokio::spawn(async move {
+        let mut timer = tokio::time::interval(Duration::from_secs(60));
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            timer.tick().await;
+            if let Err(e) = worker.reconcile().await {
+                tracing::error!(error=%e,"reconciliation failed")
+            }
+        }
+    });
+    let sessions = SessionManagerLayer::new(MemoryStore::default())
+        .with_name("__Host-elevator")
+        .with_secure(true)
+        .with_http_only(true)
+        .with_same_site(SameSite::Strict)
+        .with_expiry(Expiry::OnInactivity(time::Duration::minutes(10)));
+    let mut web = Router::new()
+        .route("/", get(home).post(action))
+        .route("/callback", get(callback).post(finish))
+        .route(
+            "/style.css",
+            get(|| async { ([("content-type", "text/css")], include_str!("style.css")) }),
+        )
+        .layer(sessions)
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(16384))
+        .with_state(a.clone());
+    let csp = format!(
+        "default-src 'none'; style-src 'self'; form-action 'self' {}; frame-ancestors 'none'; base-uri 'none'",
+        a.issuer
+    );
+    for (key, value) in [
+        ("content-security-policy", csp.as_str()),
+        ("cache-control", "no-store"),
+        ("referrer-policy", "no-referrer"),
+        ("x-content-type-options", "nosniff"),
+    ] {
+        web = web.layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            axum::http::HeaderName::from_static(key),
+            HeaderValue::from_str(value)?,
+        ));
+    }
+    let internal = Router::new()
+        .route("/health", get(health))
+        .route("/metrics", get(metrics))
+        .with_state(a);
+    let public =
+        tokio::net::TcpListener::bind(env::var("BIND").unwrap_or("127.0.0.1:8080".into())).await?;
+    let local = tokio::net::TcpListener::bind("127.0.0.1:9090").await?;
+    tokio::try_join!(
+        axum::serve(public, web).into_future(),
+        axum::serve(local, internal).into_future()
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

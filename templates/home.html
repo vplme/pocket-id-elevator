@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin access · Pocket ID</title><link rel="stylesheet" href="/style.css">
+<main>
+<header><small>POCKET ID / ELEVATOR</small><form method="post"><input type="hidden" name="csrf" value="{{csrf}}">{{name}} <button class="quiet" name="action" value="logout">Sign out</button></form></header>
+<h1>Admin access</h1>
+{% if !healthy %}<p role="alert">Admin changes are unconfirmed. Verify access directly in Pocket ID.</p>{% endif %}
+<section>
+<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">
+{% if !active.is_empty() %}
+<h2>Grant active until {{active}} UTC</h2><button name="action" value="end">End now</button>
+{% else if allowed %}
+<h2>Request temporary access</h2>
+<label>Duration<select name="minutes">{% for m in minutes %}<option value="{{m}}" {% if *m==default %}selected{% endif %}>{{m}} minutes</option>{% endfor %}</select></label>
+<label>Reason<input name="reason" placeholder="What needs admin access?" required maxlength="500"></label>
+<button name="action" value="request">Verify with Pocket ID →</button>
+{% else %}This account cannot request temporary admin access.{% endif %}
+</form></section>
+<details><summary>Effective policy</summary><p>Pocket ID admin · Fresh passkey within {{age}} seconds · {% for m in minutes %}{{m}} {% endfor %}min</p>
+<p>Eligible groups — {{groups}}</p><p>Eligible users — {{people}}</p></details>
+<details open><summary>My grants</summary>
+{% for (start,end,reason,status) in grants %}<article><b>{{status}}</b> · {{reason}}<br>{{start}} → {{end}} UTC</article>{% else %}No grants yet.{% endfor %}</details>
+<details><summary>Audit log</summary>{% for (at,id,event,reason) in events %}<article><b>{{event}}</b> · {{reason}}<br>{{at}} UTC · {{id}}</article>{% else %}No events yet.{% endfor %}</details>
+<details><summary>Emergency sign-out</summary><p>End your grant and revoke all your Pocket ID sessions and application grants.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><button class="danger" name="action" value="panic">Sign out everywhere</button></form></details>
+</main></html>

@@ -1,0 +1,46 @@
+# Pocket ID Elevator
+
+A single-instance Rust service for temporary Pocket ID v3 admin access. It uses server-rendered forms, a server-side session and SQLite. Only the v1 admin role is supported.
+
+**Use a disposable staging instance first.** On startup and every minute, the worker demotes every admin outside the permanent list who lacks a current eligible grant. It also runs after grant changes. It never restores permanent admins. If any listed account is missing, disabled or no longer an admin, reconciliation stops, including expiry. Investigate health failures immediately.
+
+## Setup
+
+1. Keep a working break-glass admin on a hardware key. Copy [policy.example.yaml](policy.example.yaml) to `policy.yaml`. List **all** permanent admins by canonical user UUID. Eligibility is the union of user IDs and Pocket ID group names. Choose a default of 15, 30 or 60 minutes within the maximum. Set a whole-second freshness limit of 1–300 seconds. Protect policy changes with review and restart after changes.
+2. Create a confidential OIDC client with authorization code flow, PKCE, **Requires re-authentication** and the exact callback `https://elevator.example.org/callback`. Require passkey authentication in Pocket ID. The app checks signed ID tokens, nonce and fresh `auth_time`, which alone cannot identify the authentication method. Ensure OIDC subjects equal Pocket ID user IDs. Keep clocks synchronized.
+3. Create a separate client credentials client acting as itself. Pocket ID v3.2.0 requires Users Read (`users:read`), Users Write (`users:write`) and Admin access (`admin-access:write`). Verify user listing including groups, admin PATCH and DELETE of user sessions in staging. Check any 403 required scopes before adding permissions. Treat the service credential as full administrative access. See the [Pocket ID API guide](https://pocket-id.org/docs/api) and [endpoint reference](https://pocket-id.org/docs/api/endpoints).
+4. Inject the following environment variables from deployment configuration and a secret manager. Keep secrets outside git and the image.
+
+| Variable | Value |
+|---|---|
+| ISSUER | Pocket ID HTTPS origin without trailing slash |
+| ORIGIN | Elevator HTTPS origin without trailing slash |
+| CLIENT_ID, CLIENT_SECRET | Interactive client |
+| SERVICE_ID, SERVICE_SECRET | Service client |
+| POLICY | Defaults to policy.yaml locally |
+| DATABASE_URL | Defaults to sqlite://elevator.db?mode=rwc locally |
+| BIND | Defaults to 127.0.0.1:8080 locally |
+
+Run `cargo run --locked` behind a TLS reverse proxy. Alternatively build with `docker build -t pocket-id-elevator .` and run with the six required variables exported.
+
+```sh
+docker run -d --name elevator --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 -v elevator-data:/data \
+  -v "$PWD/policy.yaml:/config/policy.yaml:ro" \
+  -e ISSUER -e ORIGIN -e CLIENT_ID -e CLIENT_SECRET \
+  -e SERVICE_ID -e SERVICE_SECRET pocket-id-elevator
+```
+
+Use one replica, persistent SQLite storage writable by UID 65532 and consistent backups. Restoring an old database can restore revoked grants. Review grants before restarting. Restrict admin API reachability to trusted systems. Disable callback query logging at the proxy. Rate-limit by source at the proxy in addition to the application-wide limits. Keep port 9090 private on loopback. Monitor /health and /metrics there and independently alert on unexpected long-lived admins.
+
+## Verification and limits
+
+Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. The mock API test binds loopback.
+
+In staging, sign in, request 15 minutes with a reason, verify a new passkey challenge, and confirm the admin flag from another session. Test End now, restart across expiry, remove eligibility, and test emergency sign-out on a disposable account. Verify other sessions and grants are revoked. Check audit events as a permanent admin. Other accounts see only their own history.
+
+The callback uses a same-site Continue form to retain Strict cookies after cross-site redirects. Sessions are held in memory and disappear on restart. Grant times are UTC. The dashboard shows recorded grants, which may temporarily differ from Pocket ID. Expiry is enforced on the next successful reconciliation. Downtime or API failures extend actual access. Failed emergency session revocation needs manual follow-up. Demotion cannot undo actions taken while elevated or remove credentials created during that window.
+
+Approvals, separate WebAuthn registration, downstream groups and CLI access are deferred.
+
+Run `python3 test-pocket-id.py` with Docker and port 19411 available for an isolated Pocket ID v3.2.0 test. It provisions disposable accounts and a service client, tests discovery, group eligibility, promotion, simulated expiry, permanent admin protection and the session deletion response, then stops the container. It bypasses interactive login and does not create a browser session.

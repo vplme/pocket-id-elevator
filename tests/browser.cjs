@@ -99,5 +99,27 @@ async function v2(browser) {
   await click('End now')
   await page.getByText('Request temporary access').waitFor()
   assert.equal(await adminStatus(), 403)
-  console.log('Separate passkeys, two-user approval, activation and revocation passed')
+  await page.getByText('Separate passkeys').click()
+  assert.equal(await page.getByRole('button', {name:'Remove'}).count(), 0)
+  await click('Add security key')
+  await prove(daily)
+  await page.getByText('Register a passkey').waitFor()
+  const {authenticatorId} = await daily.cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {protocol:'ctap2', transport:'usb', hasResidentKey:true,
+      hasUserVerification:true, isUserVerified:true, automaticPresenceSimulation:true}
+  })
+  await prove(daily)
+  await page.getByText('Separate passkeys').click()
+  const usb = page.locator('form').filter({hasText:'Security key ·'})
+  await usb.waitFor()
+  const {credentials} = await daily.cdp.send('WebAuthn.getCredentials', {authenticatorId})
+  assert.equal(credentials.length, 1)
+  await daily.cdp.send('WebAuthn.removeVirtualAuthenticator', {authenticatorId})
+  await usb.getByRole('button', {name:'Remove'}).click()
+  await prove(daily)
+  await page.getByText('Separate passkeys').click()
+  assert.equal(await page.getByRole('button', {name:'Remove'}).count(), 0)
+  await page.getByText('Audit log').click()
+  await page.getByText('Removed passkey', {exact:true}).waitFor()
+  console.log('Separate passkeys, approval, activation, revocation and USB key lifecycle passed')
 }

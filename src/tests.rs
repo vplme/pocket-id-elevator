@@ -99,14 +99,16 @@ async fn pocket_id_live() -> Result<()> {
         .build()?;
     let provider =
         CoreProviderMetadata::discover_async(IssuerUrl::new(issuer.clone())?, &http).await?;
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let path = env::temp_dir().join(format!("{}.db", random()));
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let db = SqlitePool::connect(&url).await?;
     sqlx::raw_sql(include_str!("schema.sql"))
         .execute(&db)
         .await?;
     let mut policy: Policy = yaml_serde::from_str(CONFIG)?;
     policy.permanent_admins = vec![required("TEST_ROOT")?];
     policy.validate()?;
-    let a = App {
+    let mut a = App {
         db,
         issuer,
         policy,
@@ -127,25 +129,34 @@ async fn pocket_id_live() -> Result<()> {
         reason: "live test".into(),
     };
     let token = a.token().await?;
-    let read = || async {
-        let users = a.users(&token).await?;
+    async fn read(a: &App, token: &str, uid: &str) -> Result<bool> {
+        let users = a.users(token).await?;
         ensure!(
             users.len() == 2
-                && users.iter().any(|u| u.id == r.uid
+                && users.iter().any(|u| u.id == uid
                     && u.username == "daily"
                     && a.policy.roles.admin.allows(u))
         );
-        Ok::<_, anyhow::Error>(users.into_iter().find(|u| u.id == r.uid).unwrap().is_admin)
-    };
-    assert!(!read().await?);
+        Ok::<_, anyhow::Error>(users.into_iter().find(|u| u.id == uid).unwrap().is_admin)
+    }
+    assert!(!read(&a, &token, &r.uid).await?);
     assert!(grant(&a.db, &r, now()).await?);
     a.reconcile().await?;
-    assert!(read().await?);
+    assert!(read(&a, &token, &r.uid).await?);
     sqlx::query("UPDATE grants SET ends=unixepoch()-1")
         .execute(&a.db)
         .await?;
+    a.db.close().await;
+    a.db = SqlitePool::connect(&url).await?;
     a.reconcile().await?;
-    assert!(!read().await?);
+    a.reconcile().await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit WHERE event='Expired'")
+            .fetch_one(&a.db)
+            .await?,
+        1
+    );
+    assert!(!read(&a, &token, &r.uid).await?);
     let response = a
         .http
         .delete(format!("{}/{}/sessions", a.users_url(), r.uid))
@@ -153,5 +164,7 @@ async fn pocket_id_live() -> Result<()> {
         .send()
         .await?;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    a.db.close().await;
+    std::fs::remove_file(path)?;
     Ok(())
 }

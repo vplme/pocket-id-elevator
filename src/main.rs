@@ -244,7 +244,7 @@ async fn finish(State(a): State<Shared>, s: Session, Form(c): Form<Callback>) ->
     Ok(Redirect::to("/").into_response())
 }
 async fn grant(db: &SqlitePool, r: &Request, started: i64) -> Result<bool> {
-    Ok(sqlx::query("INSERT INTO grants SELECT ?,unixepoch(),unixepoch()+?,?,NULL WHERE NOT EXISTS(SELECT 1 FROM grants WHERE uid=? AND revoked IS NULL AND ends>unixepoch()) AND NOT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event='Panic' AND at>=?)").bind(&r.uid).bind((r.minutes*60)as i64).bind(&r.reason).bind(&r.uid).bind(&r.uid).bind(started).execute(db).await?.rows_affected()==1)
+    Ok(sqlx::query("INSERT INTO grants SELECT ?,unixepoch(),unixepoch()+?,?,NULL WHERE NOT EXISTS(SELECT 1 FROM grants WHERE uid=? AND revoked IS NULL AND ends>unixepoch()) AND NOT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event IN ('Panic','End now') AND at>=?)").bind(&r.uid).bind((r.minutes*60)as i64).bind(&r.reason).bind(&r.uid).bind(&r.uid).bind(started).execute(db).await?.rows_affected()==1)
 }
 #[derive(Deserialize)]
 struct Action {
@@ -348,7 +348,7 @@ async fn home(State(a): State<Shared>, s: Session) -> Web {
     };
     let r = &a.policy.roles.admin;
     let permanent = a.policy.permanent_admins.contains(&i.id);
-    let grants=sqlx::query_as("SELECT datetime(started,'unixepoch'),datetime(ends,'unixepoch'),reason,CASE WHEN revoked IS NOT NULL THEN 'Revoked' WHEN ends<=unixepoch() THEN 'Expired' ELSE 'Active' END FROM grants WHERE uid=? ORDER BY started DESC LIMIT 50").bind(&i.id).fetch_all(&a.db).await?;
+    let grants=sqlx::query_as("SELECT datetime(started,'unixepoch'),datetime(ends,'unixepoch'),reason,CASE WHEN revoked IS NOT NULL AND revoked<ends THEN 'Revoked' WHEN ends<=unixepoch() THEN 'Expired' ELSE 'Active' END FROM grants WHERE uid=? ORDER BY started DESC LIMIT 50").bind(&i.id).fetch_all(&a.db).await?;
     let active=sqlx::query_scalar("SELECT datetime(ends,'unixepoch') FROM grants WHERE uid=? AND ends>unixepoch() AND revoked IS NULL").bind(&i.id).fetch_optional(&a.db).await?.unwrap_or_default();
     let events=sqlx::query_as("SELECT datetime(at,'unixepoch'),uid,event,reason FROM audit WHERE uid=? OR ? ORDER BY rowid DESC LIMIT 100").bind(&i.id).bind(permanent).fetch_all(&a.db).await?;
     let people = r

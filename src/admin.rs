@@ -77,6 +77,44 @@ impl App {
         let _guard = self.lock.lock().await;
         let t = self.token().await?;
         let mut users = self.users(&t).await?;
+        // Persist policy changes so restoring membership cannot revive a grant.
+        let mut tx = self.db.begin().await?;
+        for (uid, started, ends, reason) in sqlx::query_as::<_, (String, i64, i64, String)>(
+            "SELECT uid,started,ends,reason FROM grants WHERE revoked IS NULL",
+        )
+        .fetch_all(&mut *tx)
+        .await?
+        {
+            let at = now();
+            let (event, cutoff) = if ends <= at {
+                ("Expired", ends)
+            } else if self.policy.permanent_admins.contains(&uid)
+                || !users
+                    .iter()
+                    .any(|u| u.id == uid && self.policy.roles.admin.allows(u))
+                || ends - started > self.policy.roles.admin.duration.max.as_secs() as i64
+            {
+                ("Policy revoked", at)
+            } else {
+                continue;
+            };
+            sqlx::query(
+                "UPDATE grants SET revoked=? WHERE uid=? AND started=? AND revoked IS NULL",
+            )
+            .bind(cutoff)
+            .bind(&uid)
+            .bind(started)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("INSERT INTO audit VALUES(?,?,?,?)")
+                .bind(cutoff)
+                .bind(uid)
+                .bind(event)
+                .bind(reason)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
         users.sort_by_key(|u| !u.is_admin);
         let mut failed = false;
         for u in users {

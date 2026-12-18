@@ -4,6 +4,7 @@
 <main>
 <header><small>POCKET ID / ELEVATOR</small><form method="post"><input type="hidden" name="csrf" value="{{csrf}}">{{name}} <button class="quiet" name="action" value="logout">Sign out</button></form></header>
 <h1>Admin access</h1>
+<p>Pocket ID currently reports <strong>{% if admin %}administrator{% else %}standard user{% endif %}</strong> access.</p>
 {% if !healthy %}<p role="alert">Admin changes are unconfirmed. Verify access directly in Pocket ID.</p>{% endif %}
 <section>
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}">
@@ -16,8 +17,18 @@
 <button name="action" value="request">Verify with Pocket ID →</button>
 {% else %}This account cannot request temporary admin access.{% endif %}
 </form></section>
-<details><summary>Effective policy</summary><p>Pocket ID admin · Fresh passkey within {{age}} seconds · {% for m in minutes %}{{m}} {% endfor %}min</p>
-<p>Eligible groups — {{groups}}</p><p>Eligible users — {{people}}</p></details>
+<details>
+<summary>Effective policy</summary>
+<p>Each request requires a fresh Pocket ID passkey check within {{age}} seconds.</p>
+<p>Default {{default}} minutes · Maximum {{maximum}} minutes</p>
+{% if !policy.groups.is_empty() %}<b>Eligible groups</b><ul>
+{% for group in policy.groups %}<li>{{group}}</li>{% endfor %}</ul>{% endif %}
+{% if !policy.people.is_empty() %}<b>Eligible users</b><ul>
+{% for person in policy.people %}<li>{{person}}</li>{% endfor %}</ul>{% endif %}
+{% if !policy.permanent.is_empty() %}<b>Permanent administrators</b><ul>
+{% for person in policy.permanent %}<li>{{person}}</li>{% endfor %}</ul>{% endif %}
+{% for warning in policy.warnings %}<p role="alert">{{warning}}</p>{% endfor %}
+</details>
 <details open><summary>My grants</summary>
 {% for (start,end,reason,status) in grants %}<article><b>{{status}}</b> · {{reason}}<br>{{start}} → {{end}} UTC</article>{% else %}No grants yet.{% endfor %}</details>
 <details><summary>Audit log</summary>{% for (at,id,event,reason) in events %}<article><b>{{event}}</b> · {{reason}}<br>{{at}} UTC · {{id}}</article>{% else %}No events yet.{% endfor %}</details>

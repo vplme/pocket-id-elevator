@@ -1,6 +1,8 @@
 use super::*;
 #[derive(Deserialize)]
 pub struct Group {
+    #[serde(rename = "friendlyName", default)]
+    pub friendly_name: Option<String>,
     pub name: String,
 }
 #[derive(Deserialize)]

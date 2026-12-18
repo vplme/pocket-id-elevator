@@ -183,3 +183,14 @@ async fn browser_fixture() -> Result<()> {
     )
     .await
 }
+
+#[test]
+fn policy_reports_unresolved_references() -> Result<()> {
+    let mut policy: Policy = yaml_serde::from_str(CONFIG)?;
+    policy.roles.admin.eligible.users.push(random());
+    let summary = policy.summary(&[], false);
+    assert_eq!(summary.warnings.len(), 2);
+    assert!(summary.permanent.is_empty());
+    assert_eq!(summary.groups, ["elevate-pocket-id-admin"]);
+    Ok(())
+}

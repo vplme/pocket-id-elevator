@@ -334,8 +334,9 @@ struct Home<'a> {
     minutes: Vec<u64>,
     default: u64,
     age: u64,
-    groups: String,
-    people: String,
+    policy: policy::Summary,
+    maximum: u64,
+    admin: bool,
     events: Vec<(String, String, String, String)>,
     grants: Vec<(String, String, String, String)>,
     healthy: bool,
@@ -353,18 +354,6 @@ async fn home(State(a): State<Shared>, s: Session) -> Web {
     let grants=sqlx::query_as("SELECT datetime(started,'unixepoch'),datetime(ends,'unixepoch'),reason,CASE WHEN revoked IS NOT NULL AND revoked<ends THEN 'Revoked' WHEN ends<=unixepoch() THEN 'Expired' ELSE 'Active' END FROM grants WHERE uid=? ORDER BY started DESC LIMIT 50").bind(&i.id).fetch_all(&a.db).await?;
     let active=sqlx::query_scalar("SELECT datetime(ends,'unixepoch') FROM grants WHERE uid=? AND ends>unixepoch() AND revoked IS NULL").bind(&i.id).fetch_optional(&a.db).await?.unwrap_or_default();
     let events=sqlx::query_as("SELECT datetime(at,'unixepoch'),uid,event,reason FROM audit WHERE uid=? OR ? ORDER BY rowid DESC LIMIT 100").bind(&i.id).bind(permanent).fetch_all(&a.db).await?;
-    let people = r
-        .eligible
-        .users
-        .iter()
-        .map(|id| {
-            users
-                .iter()
-                .find(|u| u.id == *id)
-                .map_or_else(|| format!("{id} (unknown)"), |u| u.username.clone())
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
     Ok(Html(
         Home {
             name: &u.username,
@@ -374,8 +363,9 @@ async fn home(State(a): State<Shared>, s: Session) -> Web {
             minutes: r.minutes().collect(),
             default: r.duration.default.as_secs() / 60,
             age: r.step_up.max_age.as_secs(),
-            groups: r.eligible.groups.join(", "),
-            people,
+            policy: a.policy.summary(&users, permanent),
+            maximum: r.duration.max.as_secs() / 60,
+            admin: u.is_admin,
             events,
             grants,
             healthy: now() - a.last.load(Ordering::Relaxed) < 120,

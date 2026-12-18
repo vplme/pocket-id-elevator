@@ -28,11 +28,21 @@ async function test(browser) {
   await verify()
   await page.getByText('Request temporary access').waitFor()
   assert.equal(await adminStatus(), 403)
+  const cookie = (await page.context().cookies()).find(c => c.name === '__Host-elevator')
+  assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === 'Strict')
+  const forged = await page.request.post('http://localhost:19412/', {
+    form: {action: 'panic', csrf: 'invalid'}
+  })
+  assert.equal(forged.status(), 403)
+  await page.getByText('Effective policy').click()
+  await page.getByText('Elevate (elevate-pocket-id-admin)').waitFor()
+  assert.equal(await page.getByText('Permanent administrators').count(), 0)
   const elevate = async () => {
     await page.locator('[name=reason]').fill('Browser test')
     await click('Verify with Pocket ID →')
     await verify()
     await page.getByText(/Grant active until/).waitFor()
+    await page.getByText('administrator', {exact: true}).waitFor()
     assert.equal(await adminStatus(), 200)
   }
   await elevate()

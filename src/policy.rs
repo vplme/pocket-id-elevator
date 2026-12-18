@@ -71,3 +71,63 @@ impl Role {
                     .any(|g| self.eligible.groups.contains(&g.name)))
     }
 }
+
+pub struct Summary {
+    pub groups: Vec<String>,
+    pub people: Vec<String>,
+    pub permanent: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+impl Policy {
+    pub fn summary(&self, users: &[User], show_permanent: bool) -> Summary {
+        let eligible = &self.roles.admin.eligible;
+        let mut warnings = Vec::new();
+        let groups = eligible
+            .groups
+            .iter()
+            .map(|name| {
+                let group = users
+                    .iter()
+                    .flat_map(|u| u.user_groups.iter().flatten())
+                    .find(|g| g.name == *name);
+                if group.is_none() {
+                    warnings.push(format!(
+                        "No members found for {name}. Check the group name and membership."
+                    ));
+                }
+                match group
+                    .and_then(|g| g.friendly_name.as_ref())
+                    .filter(|label| !label.is_empty() && *label != name)
+                {
+                    Some(label) => format!("{label} ({name})"),
+                    None => name.clone(),
+                }
+            })
+            .collect();
+        let mut resolve = |id: &String| match users.iter().find(|u| u.id == *id) {
+            Some(u) => {
+                if u.disabled {
+                    warnings.push(format!("{} is disabled.", u.username));
+                }
+                u.username.clone()
+            }
+            None => {
+                warnings.push(format!("Unknown Pocket ID user {id}."));
+                id.clone()
+            }
+        };
+        let people = eligible.users.iter().map(&mut resolve).collect();
+        let permanent = if show_permanent {
+            self.permanent_admins.iter().map(resolve).collect()
+        } else {
+            vec![]
+        };
+        Summary {
+            groups,
+            people,
+            permanent,
+            warnings,
+        }
+    }
+}

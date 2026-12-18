@@ -417,6 +417,10 @@ async fn main() -> Result<()> {
             "HTTPS origin without trailing slash required"
         )
     }
+    serve(policy, issuer, origin).await
+}
+
+async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
@@ -493,7 +497,12 @@ async fn main() -> Result<()> {
         .with_state(a);
     let public =
         tokio::net::TcpListener::bind(env::var("BIND").unwrap_or("127.0.0.1:8080".into())).await?;
-    let local = tokio::net::TcpListener::bind("127.0.0.1:9090").await?;
+    let local = tokio::net::TcpListener::bind(if cfg!(test) {
+        "127.0.0.1:0"
+    } else {
+        "127.0.0.1:9090"
+    })
+    .await?;
     tokio::try_join!(
         axum::serve(public, web).into_future(),
         axum::serve(local, internal).into_future()

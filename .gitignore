@@ -2,3 +2,4 @@
 .env*
 *.db*
 policy.yaml
+/node_modules

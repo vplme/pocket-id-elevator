@@ -44,3 +44,14 @@ The callback uses a same-site Continue form to retain Strict cookies after cross
 Approvals, separate WebAuthn registration, downstream groups and CLI access are deferred.
 
 Run `python3 test-pocket-id.py` with Docker and port 19411 available for an isolated Pocket ID v3.2.0 test. It provisions disposable accounts and a service client, tests discovery, group eligibility, promotion, simulated expiry, permanent admin protection and the session deletion response, then stops the container. It bypasses interactive login and does not create a browser session.
+
+### Browser integration
+
+Install Google Chrome, Node.js and `playwright-core` (tested with 1.66.1). Run the following in a disposable development environment.
+
+```sh
+npm install --no-save --package-lock=false playwright-core@1.66.1
+BROWSER_TEST=1 python3 test-pocket-id.py
+```
+
+The test uses localhost ports 19411 and 19412 and a fresh Chrome profile with a virtual authenticator. It enrolls a passkey, signs in, verifies access in the existing Pocket ID session before and after elevation and End now, waits 65 seconds between elevations, then checks emergency sign-out. Only the test fixture permits HTTP loopback origins. Production still requires HTTPS.

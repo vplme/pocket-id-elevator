@@ -168,3 +168,17 @@ async fn pocket_id_live() -> Result<()> {
     std::fs::remove_file(path)?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "loopback browser fixture"]
+async fn browser_fixture() -> Result<()> {
+    let mut policy: Policy = yaml_serde::from_str(CONFIG)?;
+    policy.permanent_admins = vec![required("TEST_ROOT")?];
+    policy.validate()?;
+    serve(
+        policy,
+        "http://localhost:19411".into(),
+        "http://localhost:19412".into(),
+    )
+    .await
+}

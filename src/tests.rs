@@ -336,3 +336,26 @@ async fn passkey_reset_is_scoped_recent_and_once_only() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn changed_rules_invalidate_open_votes() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    sqlx::raw_sql(include_str!("schema.sql"))
+        .execute(&db)
+        .await?;
+    let p: Policy = yaml_serde::from_str(CONFIG)?;
+    approval::sync_policy(&db, &p).await?;
+    sqlx::query(
+        "INSERT INTO requests VALUES('ticket','daily',15,'test',unixepoch()+900,'Approved')",
+    )
+    .execute(&db)
+    .await?;
+    let state = || sqlx::query_scalar::<_, String>("SELECT state FROM requests").fetch_one(&db);
+    approval::sync_policy(&db, &p).await?;
+    assert_eq!(state().await?, "Approved");
+    let changed: Policy =
+        yaml_serde::from_str(&CONFIG.replace("pocket-id-passkey", "separate-passkey"))?;
+    approval::sync_policy(&db, &changed).await?;
+    assert_eq!(state().await?, "Policy changed");
+    Ok(())
+}

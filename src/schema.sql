@@ -29,3 +29,4 @@ CREATE TABLE IF NOT EXISTS passkeys(
 CREATE INDEX IF NOT EXISTS keys_by_owner ON passkeys(uid);
 CREATE TABLE IF NOT EXISTS resets(uid TEXT, requested INTEGER, PRIMARY KEY(uid,requested));
 CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS approval_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1), rules TEXT NOT NULL);

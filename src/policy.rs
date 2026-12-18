@@ -1,7 +1,7 @@
 use super::*;
 macro_rules! config {
  ($name:ident {$($body:tt)*})=>{
- #[derive(Deserialize)]
+ #[derive(Deserialize, Serialize)]
  #[serde(deny_unknown_fields)]
  pub struct $name {$($body)*}
  }
@@ -12,7 +12,7 @@ config!(Roles {#[serde(rename="pocket-id-admin")] pub admin:Role});
 config!(Role {target:Target,pub eligible:Eligible,pub duration:Limits,pub step_up:Step,pub approval:Option<Approval>});
 config!(Approval {pub approvers:Eligible,pub quorum:usize,#[serde(with="humantime_serde")]pub timeout:Duration});
 config!(Target { kind: Kind });
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 enum Kind {
     #[serde(rename = "pocket-id-admin")]
     Admin,
@@ -20,7 +20,7 @@ enum Kind {
 config!(Eligible {#[serde(default)] pub users:Vec<String>,#[serde(default)] pub groups:Vec<String>});
 config!(Limits {#[serde(with="humantime_serde")]pub default:Duration,#[serde(with="humantime_serde")]pub max:Duration});
 config!(Step {method:Method,#[serde(with="humantime_serde")]pub max_age:Duration});
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 enum Method {
     #[serde(rename = "pocket-id-passkey")]
     Pocket,

@@ -85,3 +85,5 @@ passkey_resets:
 Future entries and entries 24 hours old or older are ignored. SQLite records applied user/timestamp pairs. Under separate-passkey policy a reset also revokes the user's current grant and cancels open requests they submitted or voted on. Remove completed entries in the next policy review. Back up the database securely.
 
 Run `BROWSER_TEST=v2 python3 test-pocket-id.py` for two-user browser integration with virtual authenticators. The loopback fixture uses two ports on localhost. Use separate hostnames in deployment.
+
+Changes to the role or permanent admin list close pending and approved requests on restart. Submit a new request under the revised rules. Restarting with identical policy preserves open requests until their deadline.

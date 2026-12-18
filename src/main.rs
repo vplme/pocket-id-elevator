@@ -462,6 +462,12 @@ async fn main() -> Result<()> {
     let origin = required("ORIGIN")?;
     validate_origin(&issuer)?;
     validate_origin(&origin)?;
+    if policy.roles.admin.separate() {
+        ensure!(
+            reqwest::Url::parse(&origin)?.host_str() != reqwest::Url::parse(&issuer)?.host_str(),
+            "Use a dedicated elevator hostname for separate passkeys"
+        );
+    }
     serve(policy, issuer, origin).await
 }
 fn validate_origin(url: &str) -> Result<()> {
@@ -506,6 +512,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         a.policy
             .check_directory(&a.users(&a.token().await?).await?)?;
     }
+    approval::sync_policy(&a.db, &a.policy).await?;
     keys::resets(&a.db, &a.policy, now()).await?;
     let worker = a.clone();
     tokio::spawn(async move {

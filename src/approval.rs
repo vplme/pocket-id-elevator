@@ -241,3 +241,28 @@ pub async fn tickets(
     }
     Ok(list)
 }
+
+// A restart with identical rules preserves outstanding votes. A changed role
+// must not inherit decisions made with the previous authentication method.
+pub async fn sync_policy(db: &SqlitePool, policy: &Policy) -> Result<()> {
+    let rules = serde_json::to_string(&(&policy.roles, &policy.permanent_admins))?;
+    let mut tx = db.begin().await?;
+    let changed = sqlx::query(
+        "INSERT INTO approval_policy VALUES(1,?)
+        ON CONFLICT(singleton) DO UPDATE SET rules=excluded.rules
+        WHERE rules<>excluded.rules",
+    )
+    .bind(rules)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed > 0 {
+        sqlx::query(
+            "UPDATE requests SET state='Policy changed' WHERE state IN ('Pending','Approved')",
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}

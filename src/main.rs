@@ -20,6 +20,7 @@ use std::{
 };
 use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer, cookie::SameSite};
 mod admin;
+mod monitor;
 mod policy;
 use admin::User;
 use policy::Policy;
@@ -409,15 +410,23 @@ async fn main() -> Result<()> {
     )?)?;
     policy.validate()?;
     let issuer = required("ISSUER")?;
-    let origin = required("ORIGIN")?;
-    for url in [&issuer, &origin] {
-        ensure!(
-            url.starts_with("https://")
-                && reqwest::Url::parse(url)?.origin().ascii_serialization() == *url,
-            "HTTPS origin without trailing slash required"
-        )
+    if let Some(command) = env::args().nth(1) {
+        ensure!(command == "check-admins", "unknown command");
+        validate_origin(&issuer)?;
+        return monitor::check(&policy, &issuer).await;
     }
+    let origin = required("ORIGIN")?;
+    validate_origin(&issuer)?;
+    validate_origin(&origin)?;
     serve(policy, issuer, origin).await
+}
+fn validate_origin(url: &str) -> Result<()> {
+    ensure!(
+        url.starts_with("https://")
+            && reqwest::Url::parse(url)?.origin().ascii_serialization() == url,
+        "HTTPS origin without trailing slash required"
+    );
+    Ok(())
 }
 
 async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {

@@ -143,6 +143,7 @@ async fn pocket_id_live() -> Result<()> {
     assert!(grant(&a.db, &r, now()).await?);
     a.reconcile().await?;
     assert!(read(&a, &token, &r.uid).await?);
+    monitor::check(&a.policy, &a.issuer).await?;
     sqlx::query("UPDATE grants SET ends=unixepoch()-1")
         .execute(&a.db)
         .await?;

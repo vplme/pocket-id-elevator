@@ -26,52 +26,71 @@ struct Pages {
     #[serde(rename = "totalPages")]
     total: i64,
 }
-impl App {
-    pub async fn token(&self) -> Result<String> {
-        let resource = format!("{}/api", self.issuer);
-        Ok(self
-            .http
-            .post(format!("{resource}/oidc/token"))
-            .basic_auth(&self.service, Some(&self.secret))
-            .form(&[
-                ("grant_type", "client_credentials"),
-                ("resource", resource.as_str()),
-            ])
+
+pub async fn token(
+    http: &reqwest::Client,
+    issuer: &str,
+    service: &str,
+    secret: &str,
+) -> Result<String> {
+    let resource = format!("{}/api", issuer);
+    Ok(http
+        .post(format!("{resource}/oidc/token"))
+        .basic_auth(service, Some(secret))
+        .form(&[
+            ("grant_type", "client_credentials"),
+            ("resource", resource.as_str()),
+        ])
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Token>()
+        .await?
+        .access_token)
+}
+pub fn users_url(issuer: &str) -> String {
+    format!("{}/api/admin/users", issuer)
+}
+pub async fn users(
+    http: &reqwest::Client,
+    issuer: &str,
+    policy: &Policy,
+    t: &str,
+) -> Result<Vec<User>> {
+    let mut users = vec![];
+    for n in 1..=10000 {
+        let p = http
+            .get(users_url(issuer))
+            .bearer_auth(t)
+            .query(&[("pagination[page]", n)])
             .send()
             .await?
             .error_for_status()?
-            .json::<Token>()
-            .await?
-            .access_token)
+            .json::<Page>()
+            .await?;
+        users.extend(p.data.unwrap_or_default());
+        if n >= p.pagination.total {
+            ensure!(
+                policy.permanent_admins.iter().all(|id| users
+                    .iter()
+                    .any(|u| u.id == *id && u.is_admin && !u.disabled)),
+                "missing active permanent admin"
+            );
+            return Ok(users);
+        }
+    }
+    anyhow::bail!("pagination limit")
+}
+
+impl App {
+    pub async fn token(&self) -> Result<String> {
+        token(&self.http, &self.issuer, &self.service, &self.secret).await
     }
     pub fn users_url(&self) -> String {
-        format!("{}/api/admin/users", self.issuer)
+        users_url(&self.issuer)
     }
     pub async fn users(&self, t: &str) -> Result<Vec<User>> {
-        let mut users = vec![];
-        for n in 1..=10000 {
-            let p = self
-                .http
-                .get(self.users_url())
-                .bearer_auth(t)
-                .query(&[("pagination[page]", n)])
-                .send()
-                .await?
-                .error_for_status()?
-                .json::<Page>()
-                .await?;
-            users.extend(p.data.unwrap_or_default());
-            if n >= p.pagination.total {
-                ensure!(
-                    self.policy.permanent_admins.iter().all(|id| users
-                        .iter()
-                        .any(|u| u.id == *id && u.is_admin && !u.disabled)),
-                    "missing active permanent admin"
-                );
-                return Ok(users);
-            }
-        }
-        anyhow::bail!("pagination limit")
+        users(&self.http, &self.issuer, &self.policy, t).await
     }
     pub async fn reconcile(&self) -> Result<()> {
         let _guard = self.lock.lock().await;

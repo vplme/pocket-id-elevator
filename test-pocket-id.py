@@ -85,9 +85,15 @@ def run():
                 os.killpg(server.pid, signal.SIGTERM)
             server.wait()
         return
+    api("clients", dict(id="monitor", name="Monitor", callbackURLs=["https://localhost/callback"]))
+    monitor = api("clients/monitor/secrets", {})["secret"]
+    reads = [p["id"] for p in api(resource)["permissions"] if p["key"] == "users:read"]
+    api(resource+"/clients/monitor", dict(clientAccess=True, clientPermissionIds=reads), "PUT")
     subprocess.run(["cargo", "test", "--locked", "pocket_id_live", "--", "--ignored"],
                    env=dict(os.environ, TEST_ROOT=root, TEST_DAILY=daily,
-                            TEST_SECRET=secret, NO_PROXY="localhost,127.0.0.1"), check=True)
+                            TEST_SECRET=secret,
+                            MONITOR_ID="monitor", MONITOR_SECRET=monitor,
+                            MONITOR_DATABASE_URL="sqlite::memory:", NO_PROXY="localhost,127.0.0.1"), check=True)
 
 
 if __name__ == "__main__":

@@ -8,14 +8,44 @@ macro_rules! config {
 }
 config!(Policy {pub permanent_admins:Vec<String>,pub roles:Roles,#[serde(default)] pub passkey_resets:Vec<Reset>});
 config!(Reset {pub user:String,pub requested:String});
-config!(Roles {#[serde(rename="pocket-id-admin")] pub admin:Role});
+pub const ADMIN: &str = "pocket-id-admin";
+#[derive(Deserialize, Serialize)]
+pub struct Roles {
+    #[serde(rename = "pocket-id-admin")]
+    pub admin: Role,
+    #[serde(flatten)]
+    pub groups: std::collections::BTreeMap<String, Role>,
+}
+impl Roles {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Role)> {
+        std::iter::once((ADMIN, &self.admin))
+            .chain(self.groups.iter().map(|(k, r)| (k.as_str(), r)))
+    }
+    pub fn get(&self, name: &str) -> Option<&Role> {
+        if name == ADMIN {
+            Some(&self.admin)
+        } else {
+            self.groups.get(name)
+        }
+    }
+}
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+}
 config!(Role {target:Target,pub eligible:Eligible,pub duration:Limits,pub step_up:Step,pub approval:Option<Approval>});
 config!(Approval {pub approvers:Eligible,pub quorum:usize,#[serde(with="humantime_serde")]pub timeout:Duration});
-config!(Target { kind: Kind });
+
 #[derive(Deserialize, Serialize)]
-enum Kind {
+#[serde(tag = "kind", deny_unknown_fields)]
+enum Target {
     #[serde(rename = "pocket-id-admin")]
-    Admin,
+    Admin {},
+    #[serde(rename = "group")]
+    Group { group: String },
 }
 config!(Eligible {#[serde(default)] pub users:Vec<String>,#[serde(default)] pub groups:Vec<String>});
 config!(Limits {#[serde(with="humantime_serde")]pub default:Duration,#[serde(with="humantime_serde")]pub max:Duration});
@@ -29,8 +59,20 @@ enum Method {
 }
 impl Policy {
     pub fn validate(&self) -> Result<()> {
-        let r = &self.roles.admin;
-        let Kind::Admin = &r.target.kind;
+        let mut targets = std::collections::HashSet::new();
+        for (name, r) in self.roles.iter() {
+            ensure!(valid_name(name), "invalid role name {name}");
+            ensure!(
+                (name == ADMIN) == r.group().is_none(),
+                "only pocket-id-admin can target the admin flag"
+            );
+            if let Some(g) = r.group() {
+                ensure!(
+                    !g.trim().is_empty() && g.trim() == g && targets.insert(g.to_lowercase()),
+                    "invalid or duplicate group target"
+                );
+            }
+        }
         for reset in &self.passkey_resets {
             ensure!(
                 uuid::Uuid::parse_str(&reset.user)?.to_string() == reset.user,
@@ -42,55 +84,70 @@ impl Policy {
             !self.permanent_admins.is_empty(),
             "permanent_admins required"
         );
-        for id in self.permanent_admins.iter().chain(&r.eligible.users) {
-            ensure!(
-                uuid::Uuid::parse_str(id)?.to_string() == *id,
-                "canonical ID required"
-            );
-        }
-        ensure!(
-            (!r.eligible.groups.is_empty() || !r.eligible.users.is_empty())
-                && r.eligible.groups.iter().all(|g| !g.trim().is_empty()),
-            "eligibility required"
-        );
-        ensure!(
-            r.minutes()
-                .any(|m| Duration::from_secs(m * 60) == r.duration.default)
-                && r.duration.max <= Duration::from_secs(3600),
-            "invalid durations"
-        );
-        ensure!(
-            (1..=300).contains(&r.step_up.max_age.as_secs())
-                && r.step_up.max_age.subsec_nanos() == 0,
-            "invalid max_age"
-        );
-        if let Some(a) = &r.approval {
-            ensure!(
-                a.quorum > 0
-                    && a.timeout.as_secs() > 0
-                    && a.timeout.as_secs() <= i64::MAX as u64 / 2,
-                "invalid approval rules"
-            );
-            for id in &a.approvers.users {
+        for (_, r) in self.roles.iter() {
+            for name in r
+                .eligible
+                .groups
+                .iter()
+                .chain(r.approval.iter().flat_map(|a| &a.approvers.groups))
+            {
+                ensure!(
+                    !targets.contains(&name.to_lowercase()),
+                    "target group cannot grant eligibility or approval rights"
+                );
+            }
+            for id in self.permanent_admins.iter().chain(&r.eligible.users) {
                 ensure!(
                     uuid::Uuid::parse_str(id)?.to_string() == *id,
-                    "canonical approver ID required"
+                    "canonical ID required"
                 );
             }
             ensure!(
-                a.approvers.groups.iter().all(|g| !g.trim().is_empty()),
-                "empty approver group"
+                (!r.eligible.groups.is_empty() || !r.eligible.users.is_empty())
+                    && r.eligible.groups.iter().all(|g| !g.trim().is_empty()),
+                "eligibility required"
             );
-            if a.approvers.groups.is_empty() {
+            ensure!(
+                r.minutes()
+                    .any(|m| Duration::from_secs(m * 60) == r.duration.default)
+                    && r.duration.max.as_secs().is_multiple_of(60)
+                    && r.duration.max.subsec_nanos() == 0
+                    && (r.group().is_some() || r.duration.max <= Duration::from_secs(3600)),
+                "invalid durations"
+            );
+            ensure!(
+                (1..=300).contains(&r.step_up.max_age.as_secs())
+                    && r.step_up.max_age.subsec_nanos() == 0,
+                "invalid max_age"
+            );
+            if let Some(a) = &r.approval {
                 ensure!(
-                    a.approvers
-                        .users
-                        .iter()
-                        .collect::<std::collections::HashSet<_>>()
-                        .len()
-                        >= a.quorum,
-                    "unreachable quorum"
+                    a.quorum > 0
+                        && a.timeout.as_secs() > 0
+                        && a.timeout.as_secs() <= i64::MAX as u64 / 2,
+                    "invalid approval rules"
                 );
+                for id in &a.approvers.users {
+                    ensure!(
+                        uuid::Uuid::parse_str(id)?.to_string() == *id,
+                        "canonical approver ID required"
+                    );
+                }
+                ensure!(
+                    a.approvers.groups.iter().all(|g| !g.trim().is_empty()),
+                    "empty approver group"
+                );
+                if a.approvers.groups.is_empty() {
+                    ensure!(
+                        a.approvers
+                            .users
+                            .iter()
+                            .collect::<std::collections::HashSet<_>>()
+                            .len()
+                            >= a.quorum,
+                        "unreachable quorum"
+                    );
+                }
             }
         }
         Ok(())
@@ -106,12 +163,28 @@ impl Reset {
     }
 }
 impl Role {
+    pub fn group(&self) -> Option<&str> {
+        match &self.target {
+            Target::Admin {} => None,
+            Target::Group { group } => Some(group),
+        }
+    }
     pub fn separate(&self) -> bool {
         matches!(self.step_up.method, Method::Separate)
     }
     pub fn minutes(&self) -> impl Iterator<Item = u64> + '_ {
-        [15, 30, 60]
+        let mut choices = vec![15, 30, 60];
+        if self.group().is_some() {
+            choices.extend([
+                self.duration.default.as_secs() / 60,
+                self.duration.max.as_secs() / 60,
+            ]);
+            choices.sort_unstable();
+            choices.dedup();
+        }
+        choices
             .into_iter()
+            .filter(|m| *m > 0)
             .filter(|m| Duration::from_secs(m * 60) <= self.duration.max)
     }
     pub fn allows(&self, u: &User) -> bool {

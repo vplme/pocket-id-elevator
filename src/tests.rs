@@ -359,3 +359,29 @@ async fn changed_rules_invalidate_open_votes() -> Result<()> {
     assert_eq!(state().await?, "Policy changed");
     Ok(())
 }
+
+const GROUP_ROLE: &str = "  library:
+    target: { kind: group, group: librarians }
+    eligible: { groups: [readers] }
+    duration: { default: 30m, max: 3h }
+    step_up: { method: pocket-id-passkey, max_age: 5m }
+";
+#[test]
+fn group_role_isolation() -> Result<()> {
+    let config = format!("{CONFIG}{GROUP_ROLE}");
+    let p: Policy = yaml_serde::from_str(&config)?;
+    p.validate()?;
+    assert_eq!(p.roles.get("library").unwrap().minutes().last(), Some(180));
+    for bad in [
+        config.replace("readers", "librarians"),
+        config.replace("elevate-pocket-id-admin", "librarians"),
+        format!("{config}{}", GROUP_ROLE.replace("library:", "other:")),
+        format!(
+            "{config}    approval: {{approvers: {{groups: [librarians]}}, quorum: 1, timeout: 1m}}"
+        ),
+        config.replace("kind: group, group: librarians", "kind: pocket-id-admin"),
+    ] {
+        assert!(yaml_serde::from_str::<Policy>(&bad).map_or(true, |p| p.validate().is_err()));
+    }
+    Ok(())
+}

@@ -9,3 +9,14 @@ roles:
     #   approvers: { groups: [elevation-approvers] }
     #   quorum: 1
     #   timeout: 15m
+
+  # Create an EMPTY, dedicated librarians group in Pocket ID first.
+  # library:
+  #   target: { kind: group, group: librarians }
+  #   eligible: { groups: [readers] }
+  #   duration: { default: 30m, max: 3h }
+  #   step_up: { method: pocket-id-passkey, max_age: 5m }
+  #   approval:
+  #     approvers: { groups: [library-approvers] }
+  #     quorum: 1
+  #     timeout: 15m

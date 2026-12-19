@@ -99,3 +99,15 @@ Future entries and entries 24 hours old or older are ignored. SQLite records app
 Run `BROWSER_TEST=v2 python3 test-pocket-id.py` for two-user browser integration with virtual authenticators. The loopback fixture uses two ports on localhost. Use separate hostnames in deployment.
 
 Changes to the role or permanent admin list close pending and approved requests on restart. Submit a new request under the revised rules. Restarting with identical policy preserves open requests until their deadline.
+
+### Group roles and v3 upgrades
+
+Back up SQLite before the first v3 start. The automatic migration assigns older grants and requests to `pocket-id-admin`. Keep that role and the permanent admin list configured. Adding roles changes the policy and closes open approval requests. Restore the backup before rolling back to v2.
+
+1. Create a dedicated empty target group in Pocket ID. Avoid LDAP-managed groups. Give the service client Groups Read and Groups Write (`groups:read` and `groups:write`) in addition to its existing scopes.
+2. Uncomment the `library` example under `roles`, customize group names and restart. Use a distinct target for each role. No target may also be an eligibility or approval group, even for another role. Group names use the Pocket ID name field. Role keys accept letters, digits, dots, underscores and hyphens.
+3. Choose a role in the dashboard. Each role has independent eligibility, approval and step-up rules. Group durations include the default and maximum in whole minutes, plus 15, 30 and 60 minutes where allowed. End now affects the selected role. Emergency sign-out ends all roles.
+
+The elevator owns **all membership** of each managed group. On first adoption it refuses nonempty targets. SQLite records the Pocket ID group ID so restarts can resume active grants. Reconciliation removes manual additions. Removing a role or changing its target clears the old managed group and revokes its grants at startup. Keep the old group and service permissions available until cleanup succeeds. Missing groups, renamed targets, missing permissions or invalid policy can prevent startup. Check health and access directly after every change.
+
+**Downstream logout is application-specific.** Removing membership changes Pocket ID. An app that caches claims may continue granting access until its next token refresh or sign-in. Use short sessions and verify that each downstream app rechecks membership. The independent admin monitor only checks the Pocket ID admin flag.

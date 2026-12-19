@@ -187,6 +187,51 @@ async fn pocket_id_live() -> Result<()> {
         .await?;
     a.reconcile().await?;
     assert!(!member(&a, &token).await?);
+    let id: String = sqlx::query_scalar("SELECT id FROM managed_groups WHERE role='library'")
+        .fetch_one(&a.db)
+        .await?;
+    let endpoint = format!("{}/api/admin/user-groups/{id}/users", a.issuer);
+    a.http
+        .put(&endpoint)
+        .bearer_auth(&token)
+        .json(&serde_json::json!({"userIds":[r.uid]}))
+        .send()
+        .await?
+        .error_for_status()?;
+    assert!(member(&a, &token).await?);
+    // A new installation must refuse to acquire a nonempty group.
+    sqlx::query("DELETE FROM managed_groups")
+        .execute(&a.db)
+        .await?;
+    let err = groups::configure(&a).await.unwrap_err();
+    assert!(err.to_string().contains("nonempty"));
+    assert!(member(&a, &token).await?);
+    sqlx::query("INSERT INTO managed_groups VALUES('library',?,'librarians')")
+        .bind(&id)
+        .execute(&a.db)
+        .await?;
+    a.reconcile().await?;
+    assert!(!member(&a, &token).await?);
+    // Retirement clears the old target and cannot transfer the grant.
+    sqlx::query(
+        "INSERT INTO grants VALUES(?,unixepoch(),unixepoch()+1800,'retire',NULL,'library')",
+    )
+    .bind(&r.uid)
+    .execute(&a.db)
+    .await?;
+    a.reconcile().await?;
+    assert!(member(&a, &token).await?);
+    a.policy.roles.groups.clear();
+    groups::configure(&a).await?;
+    assert!(!member(&a, &token).await?);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM grants WHERE role='library' AND revoked IS NULL"
+        )
+        .fetch_one(&a.db)
+        .await?,
+        0
+    );
     let response = a
         .http
         .delete(format!("{}/{}/sessions", a.users_url(), r.uid))
@@ -436,5 +481,75 @@ async fn migration_preserves_existing_admin_records() -> Result<()> {
             ADMIN
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn approvals_cannot_cross_role_boundaries() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    migrate(&db).await?;
+    let owner = random();
+    let reviewer = random();
+    let users: Vec<_> = [&owner, &reviewer]
+        .into_iter()
+        .map(|id| User {
+            id: id.clone(),
+            username: random(),
+            is_admin: false,
+            disabled: false,
+            user_groups: None,
+        })
+        .collect();
+    let approval =
+        format!("    approval: {{approvers: {{users: [{reviewer}]}}, quorum: 1, timeout: 15m}}\n");
+    let config = format!("{CONFIG}{approval}{GROUP_ROLE}{approval}");
+    let mut policy: Policy = yaml_serde::from_str(&config)?;
+    policy.roles.admin.eligible.users.push(owner.clone());
+    policy
+        .roles
+        .groups
+        .get_mut("library")
+        .unwrap()
+        .eligible
+        .users
+        .push(owner.clone());
+    policy.validate()?;
+    let run =
+        |role: &'static str, intent| approval::apply(&db, &policy, role, &users, intent, now());
+    for name in [ADMIN, "library"] {
+        assert!(
+            run(
+                name,
+                Intent::Request(Request {
+                    uid: owner.clone(),
+                    minutes: 30,
+                    reason: "same reason".into()
+                })
+            )
+            .await?
+        );
+    }
+    let ticket: String = sqlx::query_scalar("SELECT id FROM requests WHERE role='library'")
+        .fetch_one(&db)
+        .await?;
+    let vote = || Intent::Vote {
+        uid: reviewer.clone(),
+        ticket: ticket.clone(),
+        approve: true,
+    };
+    let activate = || Intent::Activate {
+        uid: owner.clone(),
+        ticket: ticket.clone(),
+    };
+    assert!(!run(ADMIN, vote()).await?);
+    assert!(run("library", vote()).await?);
+    assert!(!run(ADMIN, activate()).await?);
+    assert!(run("library", activate()).await?);
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT role FROM grants")
+            .fetch_all(&db)
+            .await?,
+        ["library"]
+    );
     Ok(())
 }

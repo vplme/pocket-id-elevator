@@ -535,20 +535,27 @@ fn validate_origin(url: &str) -> Result<()> {
 
 async fn migrate(db: &SqlitePool) -> Result<()> {
     let mut tx = db.begin().await?;
-    match sqlx::query_scalar::<_, i64>("PRAGMA user_version")
+    const MIGRATIONS: &[(i64, &str)] = &[(
+        3,
+        concat!(include_str!("schema.sql"), "\n", include_str!("v3.sql")),
+    )];
+    let version = sqlx::query_scalar::<_, i64>("PRAGMA user_version")
         .fetch_one(&mut *tx)
-        .await?
-    {
-        0 => {
-            sqlx::raw_sql(include_str!("schema.sql"))
+        .await?;
+    ensure!(
+        version == 0 || MIGRATIONS.iter().any(|&(v, _)| v == version),
+        "unsupported database version {version}"
+    );
+    for &(target, sql) in MIGRATIONS {
+        if target > version {
+            sqlx::raw_sql(sql)
                 .execute(&mut *tx)
-                .await?;
-            sqlx::raw_sql(include_str!("v3.sql"))
+                .await
+                .with_context(|| format!("migrating database to version {target}"))?;
+            sqlx::query(&format!("PRAGMA user_version={target}"))
                 .execute(&mut *tx)
                 .await?;
         }
-        3 => {}
-        _ => anyhow::bail!("unsupported database version"),
     }
     tx.commit().await?;
     Ok(())

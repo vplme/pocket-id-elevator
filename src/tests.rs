@@ -553,3 +553,33 @@ async fn approvals_cannot_cross_role_boundaries() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn failed_migration_rolls_back_and_unknown_versions_are_rejected() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    sqlx::query("CREATE TABLE managed_groups(dummy TEXT)")
+        .execute(&db)
+        .await?;
+    assert!(migrate(&db).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("PRAGMA user_version")
+            .fetch_one(&db)
+            .await?,
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sqlite_schema WHERE name='grants'")
+            .fetch_one(&db)
+            .await?,
+        0
+    );
+    sqlx::query("PRAGMA user_version=999").execute(&db).await?;
+    assert!(
+        migrate(&db)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("unsupported database version")
+    );
+    Ok(())
+}

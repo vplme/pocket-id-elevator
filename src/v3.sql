@@ -15,4 +15,3 @@ END;
 CREATE TRIGGER request_changed AFTER UPDATE OF state ON requests BEGIN
  INSERT INTO audit VALUES(unixepoch(),new.uid,new.role||' · '||new.state||' · '||new.id,new.reason);
 END;
-PRAGMA user_version=3;

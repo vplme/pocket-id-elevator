@@ -173,13 +173,13 @@ pub async fn apply(
                 {
                     return Ok(false);
                 }
-                sqlx::query("INSERT INTO votes VALUES(?,?)")
+                sqlx::query("INSERT INTO votes(request,voter) VALUES(?,?)")
                     .bind(ticket)
                     .bind(actor)
                     .execute(&mut *tx)
                     .await?;
                 let verdict = if approve { "Approved" } else { "Rejected" };
-                sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,?,?)")
+                sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(unixepoch(),?,?,?)")
                     .bind(actor)
                     .bind(format!("{name} · {verdict} · {ticket}"))
                     .bind(&reason)
@@ -290,7 +290,7 @@ pub async fn sync_policy(db: &SqlitePool, policy: &Policy) -> Result<()> {
     let rules = serde_json::to_string(&(&policy.roles, &policy.permanent_admins))?;
     let mut tx = db.begin().await?;
     let changed = sqlx::query(
-        "INSERT INTO approval_policy VALUES(1,?)
+        "INSERT INTO approval_policy(singleton,rules) VALUES(1,?)
         ON CONFLICT(singleton) DO UPDATE SET rules=excluded.rules
         WHERE rules<>excluded.rules",
     )

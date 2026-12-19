@@ -11,7 +11,7 @@ pub async fn resets(db: &SqlitePool, policy: &Policy, at: i64) -> Result<()> {
         }
         let mut tx = db.begin().await?;
         let uid = &reset.user;
-        if sqlx::query("INSERT OR IGNORE INTO resets VALUES(?,?)")
+        if sqlx::query("INSERT OR IGNORE INTO resets(uid,requested) VALUES(?,?)")
             .bind(uid)
             .bind(ts)
             .execute(&mut *tx)
@@ -143,7 +143,7 @@ async fn prompt(
     sqlx::query("DELETE FROM challenges WHERE expires<=unixepoch()")
         .execute(&a.db)
         .await?;
-    sqlx::query("INSERT INTO challenges VALUES(?,?)")
+    sqlx::query("INSERT INTO challenges(id,expires) VALUES(?,?)")
         .bind(&nonce)
         .bind(started + role.step_up.max_age.as_secs() as i64)
         .execute(&a.db)
@@ -262,7 +262,7 @@ pub async fn finish(State(a): State<Shared>, s: Session, Form(f): Form<Answer>) 
                 if hardware { "Security key" } else { "Passkey" },
                 &id[..8]
             );
-            sqlx::query("INSERT INTO passkeys VALUES(?,?,?,?,?)")
+            sqlx::query("INSERT INTO passkeys(id,uid,label,credential,data) VALUES(?,?,?,?,?)")
                 .bind(id)
                 .bind(&i.id)
                 .bind(&label)
@@ -330,7 +330,7 @@ pub async fn finish(State(a): State<Shared>, s: Session, Form(f): Form<Answer>) 
             }
         }
     };
-    sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,?,?)")
+    sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(unixepoch(),?,?,?)")
         .bind(i.id)
         .bind(event)
         .bind(label)

@@ -133,7 +133,7 @@ impl App {
             .bind(started)
             .execute(&mut *tx)
             .await?;
-            sqlx::query("INSERT INTO audit VALUES(?,?,?,?)")
+            sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(?,?,?,?)")
                 .bind(cutoff)
                 .bind(uid)
                 .bind(if name == ADMIN {
@@ -187,7 +187,7 @@ impl App {
         Ok(())
     }
     pub async fn audit(&self, id: &str, event: &str, reason: &str) -> Result<()> {
-        sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,?,?)")
+        sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(unixepoch(),?,?,?)")
             .bind(id)
             .bind(event)
             .bind(reason)

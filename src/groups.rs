@@ -156,7 +156,7 @@ pub async fn configure(a: &App) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     for (role, id, name) in bindings {
-        sqlx::query("INSERT INTO managed_groups VALUES(?,?,?)")
+        sqlx::query("INSERT INTO managed_groups(role,id,name) VALUES(?,?,?)")
             .bind(role)
             .bind(id)
             .bind(name)

@@ -61,7 +61,7 @@ async fn observe(
             .find(|(uid, _)| uid == id)
             .map_or(at, |(_, start)| *start);
         ensure!(since <= at, "monitor clock moved backwards");
-        sqlx::query("INSERT INTO observations VALUES(?,?,?)")
+        sqlx::query("INSERT INTO observations(issuer,uid,since) VALUES(?,?,?)")
             .bind(issuer)
             .bind(id)
             .bind(since)

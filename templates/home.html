@@ -3,11 +3,11 @@
 
 <header><div>{% include "brand.html" %}<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">{{name}} <button class="quiet" name="action" value="logout">Sign out</button></form></div></header>
 <main class="dashboard">
-{% if roles.len()>1 %}<nav aria-label="Roles">{% for name in roles %}<a href="/?role={{name}}" {% if *name==selected %}aria-current="page"{% endif %}>{{crate::role_label(name)}}</a>{% endfor %}</nav>{% endif %}
+{% if roles.len()>1 %}<nav aria-label="Roles">{% for (name, label) in roles %}<a href="/?role={{name}}" {% if *name==selected %}aria-current="page"{% endif %}>{{label}}</a>{% endfor %}</nav>{% endif %}
 <div class="hero">
 {% include "landscape.html" %}
 <div class="identity">
-<h1>{% if group.is_empty() %}Admin access{% else %}{{selected}}{% endif %}</h1>
+<h1>{% if group.is_empty() %}Admin access{% else %}{{selected_label}}{% endif %}</h1>
 {% if group.is_empty() %}Current access <strong>{% if admin %}administrator{% else %}standard user{% endif %}</strong>
 {% else %}Pocket ID group <strong>{{group}} · {% if member %}Member{% else %}Not a member{% endif %}</strong>{% endif %}
 </div></div>
@@ -43,7 +43,7 @@
 {% if !tickets.is_empty() %}
 <section><h2>Approvals</h2>
 {% for t in tickets %}
-<article><b>{{t.name}} · {{crate::role_label(selected)}} · {{t.minutes}} min</b>
+<article><b>{{t.name}} · {{selected_label}} · {{t.minutes}} min</b>
 <p>{{t.reason}}</p><p>{{t.state}} · {{t.count}} of {{quorum}} approvals · Until {{t.deadline}} UTC</p>
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="ticket" value="{{t.id}}">
 {% if t.vote %}<button name="action" value="approve">Approve</button> <button class="danger" name="action" value="reject">Reject</button>

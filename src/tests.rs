@@ -1,6 +1,20 @@
 use super::*;
 const CONFIG: &str = include_str!("../policy.example.yaml");
 #[test]
+fn role_labels_are_presentation_only() -> Result<()> {
+    let p: Policy = yaml_serde::from_str(CONFIG)?;
+    let plain: Policy =
+        yaml_serde::from_str(&CONFIG.replace("    display_name: Pocket ID Admin\n", ""))?;
+    assert_eq!(p.roles.admin.label(ADMIN), "Pocket ID Admin");
+    assert_eq!(plain.roles.admin.label(ADMIN), ADMIN);
+    assert_eq!(
+        serde_json::to_string(&p.roles)?,
+        serde_json::to_string(&plain.roles)?
+    );
+    Ok(())
+}
+
+#[test]
 fn strict_policy() {
     let p: Policy = yaml_serde::from_str(CONFIG).unwrap();
     p.validate().unwrap();

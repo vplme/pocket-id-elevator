@@ -1,6 +1,7 @@
 permanent_admins: ["@ROOT@"]
 roles:
   pocket-id-admin:
+    display_name: Pocket ID Admin
     target: { kind: pocket-id-admin }
     eligible: { groups: [elevate-pocket-id-admin] }
     duration: { default: 15m, max: 60m }

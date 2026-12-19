@@ -16,7 +16,7 @@ Roles can instead require a separate WebAuthn passkey for requests, votes and ac
 
 ## From request to grant
 
-1. The dashboard reads the selected role’s policy and current directory membership. External links can open the dashboard or prefill a draft. Dashboard actions require a CSRF-protected POST.
+1. The dashboard reads the selected role’s policy and current directory membership. The optional `display_name` is excluded from serialized approval rules. URLs, grants and audit records use the role key. External links can open the dashboard or prefill a draft. Dashboard actions require a CSRF-protected POST.
 2. The CLI puts the role, duration and reason in a URL fragment. The launcher clears the fragment before sign-in and keeps the draft in tab session storage. The dashboard accepts drafts for five minutes. The user reviews and submits the form.
 3. After step-up, Elevator checks eligibility and duration. Without approval, the request becomes a grant immediately. If the requester is the only possible approver and quorum is one, step-up alone applies.
 4. Otherwise, each vote covers the stored role, duration and reason. Only distinct eligible reviewers other than the requester count. A rejection closes the request. After quorum, the requester must verify again before the original deadline. The grant clock starts on activation.

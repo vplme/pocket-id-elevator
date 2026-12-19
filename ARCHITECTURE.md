@@ -4,7 +4,9 @@ Elevator runs as a single Rust process. Axum serves HTML forms rendered with Ask
 
 ## Sign-in and step-up
 
-Elevator uses two Pocket ID clients. The interactive OIDC client signs users in. The service client uses client credentials to read the directory, change admin rights, manage groups and revoke sessions. Its credentials stay on the server.
+Elevator uses two Pocket ID clients. In the demo, **Elevator** (`elevator-web`) signs users in through OpenID Connect. **Elevator Service** (`elevator-service`) acts as itself to read the directory, change admin rights, manage groups and revoke sessions. This lets the worker remove expired privileges even after the user signs out.
+
+The service uses the [OAuth 2.0 client credentials grant](https://pocket-id.org/docs/api#use-oauth-for-a-service). It authenticates to `POST {ISSUER}/api/oidc/token` with HTTP Basic using `SERVICE_ID` and `SERVICE_SECRET`, requesting `grant_type=client_credentials` and `resource={ISSUER}/api`. It sends the resulting short-lived bearer token to `{ISSUER}/api/admin/` endpoints. The secret and token stay on the server. Only the demo setup and test scripts use the static bootstrap API key.
 
 The browser holds a `__Host-elevator` session cookie with `Secure`, `HttpOnly` and `SameSite=Lax`. Lax lets the browser send the cookie on Pocket ID’s top-level GET redirect to `/callback`, even across sites. The server keeps sessions and pending authentication flows in memory. Restarting clears them.
 

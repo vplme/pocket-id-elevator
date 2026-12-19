@@ -66,8 +66,8 @@ services:
     environment:
       ISSUER: https://id.localhost:8443
       ORIGIN: https://elevator.localhost:8443
-      CLIENT_ID: interactive
-      SERVICE_ID: elevator
+      CLIENT_ID: elevator-web
+      SERVICE_ID: elevator-service
       SSL_CERT_FILE: /config/root.crt
     entrypoint: ["/bin/sh", "/demo/start.sh"]
     volumes:

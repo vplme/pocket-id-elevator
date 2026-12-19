@@ -323,8 +323,15 @@ async fn approval_lifecycle() -> Result<()> {
             uid: owner.clone(),
             ticket: ticket.clone(),
         };
+        let rules = p.roles.admin.rules(&users);
+        let tickets = || approval::tickets(&db, ADMIN, &rules, &users, &users[1].id);
+        let before = tickets().await?;
+        assert_eq!(before.len(), 1);
+        assert!(before[0].vote && before[0].count == 0);
         assert!(!run(vote(0, true)).await?);
         assert!(run(vote(1, true)).await?);
+        let after = tickets().await?;
+        assert!(!after[0].vote && after[0].count == 1);
         assert!(!run(vote(1, true)).await?);
         assert!(!run(activate()).await?);
         match end {
@@ -337,6 +344,9 @@ async fn approval_lifecycle() -> Result<()> {
             }
             _ => {
                 assert!(run(vote(2, true)).await?);
+                let approved = tickets().await?;
+                assert_eq!(approved.len(), 1);
+                assert_eq!(approved[0].count, 2);
                 assert!(run(activate()).await?);
             }
         }

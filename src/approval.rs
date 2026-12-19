@@ -245,17 +245,41 @@ pub async fn tickets(
     users: &[User],
     actor: &str,
 ) -> Result<Vec<Ticket>> {
+    let rows = sqlx::query_as::<_, (String, String, i64, String, String, String, Option<String>)>(
+        "SELECT r.id,r.uid,r.minutes,r.reason,datetime(r.deadline,'unixepoch'),r.state,v.voter
+         FROM requests r LEFT JOIN votes v ON v.request=r.id
+         WHERE r.role=? AND r.state IN ('Pending','Approved') AND r.deadline>unixepoch()
+         ORDER BY r.id",
+    )
+    .bind(role_name)
+    .fetch_all(db)
+    .await?;
     let mut list = vec![];
-    for (id,uid,minutes,reason,deadline,state) in sqlx::query_as::<_,(String,String,i64,String,String,String)>(
-        "SELECT id,uid,minutes,reason,datetime(deadline,'unixepoch'),state FROM requests WHERE role=? AND state IN ('Pending','Approved') AND deadline>unixepoch()")
-        .bind(role_name).fetch_all(db).await?{
-        let mine=uid==actor;
-        if !mine&&!rules.can_vote(actor,&uid){continue}
-        let votes=sqlx::query_scalar::<_,String>("SELECT voter FROM votes WHERE request=?").bind(&id).fetch_all(db).await?;
-        let count=votes.iter().filter(|v|rules.can_vote(v,&uid)).count();
-        let vote=!mine && count<rules.quorum && !votes.iter().any(|v|v==actor);
-        let name=users.iter().find(|u|u.id==uid).map_or(uid,|u|u.username.clone());
-        list.push(Ticket{id,name,minutes,reason,deadline,state,count,mine,vote});
+    for group in rows.chunk_by(|a, b| a.0 == b.0) {
+        let (id, uid, minutes, reason, deadline, state, _) = &group[0];
+        let mine = uid == actor;
+        if !mine && !rules.can_vote(actor, uid) {
+            continue;
+        }
+        let mut voters = group.iter().filter_map(|row| row.6.as_deref());
+        let count = voters.clone().filter(|v| rules.can_vote(v, uid)).count();
+        let vote = !mine && count < rules.quorum && !voters.any(|v| v == actor);
+        let name = users
+            .iter()
+            .find(|u| u.id == *uid)
+            .map_or(uid, |u| &u.username)
+            .clone();
+        list.push(Ticket {
+            id: id.clone(),
+            name,
+            minutes: *minutes,
+            reason: reason.clone(),
+            deadline: deadline.clone(),
+            state: state.clone(),
+            count,
+            mine,
+            vote,
+        });
     }
     Ok(list)
 }

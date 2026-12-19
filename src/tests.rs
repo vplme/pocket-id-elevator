@@ -39,9 +39,7 @@ async fn lifecycle() -> Result<()> {
 .route("/api/admin/users/{id}",axum::routing::patch(move|axum::extract::Path(id):axum::extract::Path<String>,body:String|async move{record.lock().unwrap().push((id,body));StatusCode::NO_CONTENT}));
     tokio::spawn(axum::serve(listener, routes).into_future());
     let db = SqlitePool::connect("sqlite::memory:").await?;
-    sqlx::raw_sql(include_str!("schema.sql"))
-        .execute(&db)
-        .await?;
+    migrate(&db).await?;
     let mut a = App {
         db,
         issuer: issuer.clone(),
@@ -72,9 +70,11 @@ async fn lifecycle() -> Result<()> {
     };
     assert!(grant(&mut *a.db.acquire().await?, &r, now()).await?);
     assert!(!grant(&mut *a.db.acquire().await?, &r, now()).await?);
-    sqlx::query("INSERT INTO grants VALUES('expired',0,1,'test',NULL)")
-        .execute(&a.db)
-        .await?;
+    sqlx::query(
+        "INSERT INTO grants(uid,started,ends,reason,revoked) VALUES('expired',0,1,'test',NULL)",
+    )
+    .execute(&a.db)
+    .await?;
     a.reconcile().await?;
     assert_eq!(
         *changes.lock().unwrap(),
@@ -102,9 +102,7 @@ async fn pocket_id_live() -> Result<()> {
     let path = env::temp_dir().join(format!("{}.db", random()));
     let url = format!("sqlite://{}?mode=rwc", path.display());
     let db = SqlitePool::connect(&url).await?;
-    sqlx::raw_sql(include_str!("schema.sql"))
-        .execute(&db)
-        .await?;
+    migrate(&db).await?;
     let mut policy: Policy = yaml_serde::from_str(CONFIG)?;
     policy.permanent_admins = vec![required("TEST_ROOT")?];
     policy.validate()?;
@@ -158,6 +156,37 @@ async fn pocket_id_live() -> Result<()> {
         1
     );
     assert!(!read(&a, &token, &r.uid).await?);
+    a.policy.roles.groups = yaml_serde::from_str::<Policy>(
+        &format!("{CONFIG}{GROUP_ROLE}").replace("readers", "elevate-pocket-id-admin"),
+    )?
+    .roles
+    .groups;
+    a.policy.validate()?;
+    groups::configure(&a).await?;
+    sqlx::query(
+        "INSERT INTO grants VALUES(?,unixepoch(),unixepoch()+1800,'group test',NULL,'library')",
+    )
+    .bind(&r.uid)
+    .execute(&a.db)
+    .await?;
+    a.reconcile().await?;
+    async fn member(a: &App, t: &str) -> Result<bool> {
+        Ok(a.users(t).await?.iter().any(|u| {
+            u.username == "daily"
+                && u.user_groups
+                    .iter()
+                    .flatten()
+                    .any(|g| g.name == "librarians")
+        }))
+    }
+    assert!(member(&a, &token).await?);
+    assert!(!read(&a, &token, &r.uid).await?);
+    groups::configure(&a).await?;
+    sqlx::query("UPDATE grants SET ends=unixepoch()-1 WHERE role='library'")
+        .execute(&a.db)
+        .await?;
+    a.reconcile().await?;
+    assert!(!member(&a, &token).await?);
     let response = a
         .http
         .delete(format!("{}/{}/sessions", a.users_url(), r.uid))
@@ -203,9 +232,7 @@ fn policy_reports_unresolved_references() -> Result<()> {
 #[tokio::test]
 async fn approval_lifecycle() -> Result<()> {
     let db = SqlitePool::connect("sqlite::memory:").await?;
-    sqlx::raw_sql(include_str!("schema.sql"))
-        .execute(&db)
-        .await?;
+    migrate(&db).await?;
     let users: Vec<_> = (0..3)
         .map(|_| User {
             id: random(),
@@ -291,9 +318,7 @@ async fn approval_lifecycle() -> Result<()> {
 #[tokio::test]
 async fn passkey_reset_is_scoped_recent_and_once_only() -> Result<()> {
     let db = SqlitePool::connect("sqlite::memory:").await?;
-    sqlx::raw_sql(include_str!("schema.sql"))
-        .execute(&db)
-        .await?;
+    migrate(&db).await?;
     let uid = random();
     let config = format!(
         "{}\npasskey_resets:\n  - user: {uid}\n    requested: 2026-12-18T10:00:00Z\n",
@@ -309,7 +334,7 @@ async fn passkey_reset_is_scoped_recent_and_once_only() -> Result<()> {
     };
     let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM passkeys").fetch_one(&db);
     add().await?;
-    sqlx::query("INSERT INTO grants VALUES(?,unixepoch(),unixepoch()+900,'test',NULL)")
+    sqlx::query("INSERT INTO grants(uid,started,ends,reason,revoked) VALUES(?,unixepoch(),unixepoch()+900,'test',NULL)")
         .bind(&uid)
         .execute(&db)
         .await?;
@@ -340,13 +365,11 @@ async fn passkey_reset_is_scoped_recent_and_once_only() -> Result<()> {
 #[tokio::test]
 async fn changed_rules_invalidate_open_votes() -> Result<()> {
     let db = SqlitePool::connect("sqlite::memory:").await?;
-    sqlx::raw_sql(include_str!("schema.sql"))
-        .execute(&db)
-        .await?;
+    migrate(&db).await?;
     let p: Policy = yaml_serde::from_str(CONFIG)?;
     approval::sync_policy(&db, &p).await?;
     sqlx::query(
-        "INSERT INTO requests VALUES('ticket','daily',15,'test',unixepoch()+900,'Approved')",
+        "INSERT INTO requests(id,uid,minutes,reason,deadline,state) VALUES('ticket','daily',15,'test',unixepoch()+900,'Approved')",
     )
     .execute(&db)
     .await?;
@@ -382,6 +405,31 @@ fn group_role_isolation() -> Result<()> {
         config.replace("kind: group, group: librarians", "kind: pocket-id-admin"),
     ] {
         assert!(yaml_serde::from_str::<Policy>(&bad).map_or(true, |p| p.validate().is_err()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn migration_preserves_existing_admin_records() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    sqlx::raw_sql(include_str!("schema.sql"))
+        .execute(&db)
+        .await?;
+    sqlx::raw_sql(
+        "INSERT INTO grants VALUES('a',1,901,'work',NULL);
+    INSERT INTO requests VALUES('ticket','b',30,'review',123,'Pending');",
+    )
+    .execute(&db)
+    .await?;
+    migrate(&db).await?;
+    migrate(&db).await?;
+    for table in ["grants", "requests"] {
+        assert_eq!(
+            sqlx::query_scalar::<_, String>(&format!("SELECT role FROM {table}"))
+                .fetch_one(&db)
+                .await?,
+            ADMIN
+        );
     }
     Ok(())
 }

@@ -123,7 +123,7 @@ pub async fn apply(
                 if rules.voters.iter().filter(|id| **id != r.uid).count() < rules.quorum {
                     return Ok(false);
                 }
-                sqlx::query("INSERT INTO requests VALUES(?,?,?,?,unixepoch()+?,'Pending')")
+                sqlx::query("INSERT INTO requests(id,uid,minutes,reason,deadline,state) VALUES(?,?,?,?,unixepoch()+?,'Pending')")
                     .bind(random())
                     .bind(r.uid)
                     .bind(r.minutes as i64)

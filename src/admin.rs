@@ -101,29 +101,30 @@ impl App {
         approval::expire(&self.db).await?;
         // Persist policy changes so restoring membership cannot revive a grant.
         let mut tx = self.db.begin().await?;
-        for (uid, started, ends, reason) in sqlx::query_as::<_, (String, i64, i64, String)>(
-            "SELECT uid,started,ends,reason FROM grants WHERE revoked IS NULL",
-        )
-        .fetch_all(&mut *tx)
-        .await?
+        for (uid, started, ends, reason, name) in
+            sqlx::query_as::<_, (String, i64, i64, String, String)>(
+                "SELECT uid,started,ends,reason,role FROM grants WHERE revoked IS NULL",
+            )
+            .fetch_all(&mut *tx)
+            .await?
         {
             let at = now();
             let (event, cutoff) = if ends <= at {
                 ("Expired", ends)
-            } else if self.policy.permanent_admins.contains(&uid)
-                || !users
-                    .iter()
-                    .any(|u| u.id == uid && self.policy.roles.admin.allows(u))
-                || ends - started > self.policy.roles.admin.duration.max.as_secs() as i64
-            {
+            } else if !self.policy.roles.get(&name).is_some_and(|role| {
+                (name != ADMIN || !self.policy.permanent_admins.contains(&uid))
+                    && users.iter().any(|u| u.id == uid && role.allows(u))
+                    && ends - started <= role.duration.max.as_secs() as i64
+            }) {
                 ("Policy revoked", at)
             } else {
                 continue;
             };
             sqlx::query(
-                "UPDATE grants SET revoked=? WHERE uid=? AND started=? AND revoked IS NULL",
+                "UPDATE grants SET revoked=? WHERE role=? AND uid=? AND started=? AND revoked IS NULL",
             )
             .bind(cutoff)
+            .bind(&name)
             .bind(&uid)
             .bind(started)
             .execute(&mut *tx)
@@ -131,7 +132,11 @@ impl App {
             sqlx::query("INSERT INTO audit VALUES(?,?,?,?)")
                 .bind(cutoff)
                 .bind(uid)
-                .bind(event)
+                .bind(if name == ADMIN {
+                    event.to_string()
+                } else {
+                    format!("{name} · {event}")
+                })
                 .bind(reason)
                 .execute(&mut *tx)
                 .await?;
@@ -143,7 +148,7 @@ impl App {
             if self.policy.permanent_admins.contains(&u.id) {
                 continue;
             }
-            let grant=sqlx::query_as::<_,(i64,String)>("SELECT ends,reason FROM grants WHERE uid=? AND revoked IS NULL ORDER BY ends DESC LIMIT 1").bind(&u.id).fetch_optional(&self.db).await?;
+            let grant=sqlx::query_as::<_,(i64,String)>("SELECT ends,reason FROM grants WHERE role='pocket-id-admin' AND uid=? AND revoked IS NULL ORDER BY ends DESC LIMIT 1").bind(&u.id).fetch_optional(&self.db).await?;
             let desired =
                 self.policy.roles.admin.allows(&u) && grant.as_ref().is_some_and(|g| g.0 > now());
             if desired == u.is_admin {
@@ -172,6 +177,7 @@ impl App {
                 self.audit(&u.id, event, &reason).await?;
             }
         }
+        groups::sync(self, &t).await?;
         ensure!(!failed, "admin change failed");
         self.last.store(now(), Ordering::Relaxed);
         Ok(())

@@ -22,7 +22,9 @@ use tower_sessions::{Expiry, Session, SessionManagerLayer, cookie::SameSite};
 mod admin;
 mod approval;
 use approval::Intent;
+mod groups;
 mod keys;
+use policy::ADMIN;
 mod monitor;
 mod policy;
 mod sessions;
@@ -250,7 +252,7 @@ async fn finish(State(a): State<Shared>, s: Session, Form(c): Form<Callback>) ->
     Ok(Redirect::to("/").into_response())
 }
 async fn grant(db: &mut sqlx::SqliteConnection, r: &Request, started: i64) -> Result<bool> {
-    Ok(sqlx::query("INSERT INTO grants SELECT ?,unixepoch(),unixepoch()+?,?,NULL WHERE NOT EXISTS(SELECT 1 FROM grants WHERE uid=? AND revoked IS NULL AND ends>unixepoch()) AND NOT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event IN ('Panic','End now') AND at>=?)").bind(&r.uid).bind((r.minutes*60)as i64).bind(&r.reason).bind(&r.uid).bind(&r.uid).bind(started).execute(db).await?.rows_affected()==1)
+    Ok(sqlx::query("INSERT INTO grants(uid,started,ends,reason,revoked) SELECT ?,unixepoch(),unixepoch()+?,?,NULL WHERE NOT EXISTS(SELECT 1 FROM grants WHERE uid=? AND revoked IS NULL AND ends>unixepoch()) AND NOT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event IN ('Panic','End now') AND at>=?)").bind(&r.uid).bind((r.minutes*60)as i64).bind(&r.reason).bind(&r.uid).bind(&r.uid).bind(started).execute(db).await?.rows_affected()==1)
 }
 #[derive(Deserialize)]
 struct Action {
@@ -479,6 +481,27 @@ fn validate_origin(url: &str) -> Result<()> {
     Ok(())
 }
 
+async fn migrate(db: &SqlitePool) -> Result<()> {
+    let mut tx = db.begin().await?;
+    match sqlx::query_scalar::<_, i64>("PRAGMA user_version")
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        0 => {
+            sqlx::raw_sql(include_str!("schema.sql"))
+                .execute(&mut *tx)
+                .await?;
+            sqlx::raw_sql(include_str!("v3.sql"))
+                .execute(&mut *tx)
+                .await?;
+        }
+        3 => {}
+        _ => anyhow::bail!("unsupported database version"),
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -490,9 +513,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         &env::var("DATABASE_URL").unwrap_or("sqlite://elevator.db?mode=rwc".into()),
     )
     .await?;
-    sqlx::raw_sql(include_str!("schema.sql"))
-        .execute(&db)
-        .await?;
+    migrate(&db).await?;
     let a = Arc::new(App {
         policy,
         db,
@@ -512,6 +533,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         a.policy
             .check_directory(&a.users(&a.token().await?).await?)?;
     }
+    groups::configure(&a).await?;
     approval::sync_policy(&a.db, &a.policy).await?;
     keys::resets(&a.db, &a.policy, now()).await?;
     let worker = a.clone();

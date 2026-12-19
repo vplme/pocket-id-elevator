@@ -39,13 +39,14 @@ def run():
 
     root = user("rootuser", True)
     daily = user("daily", False)
+    api("user-groups", dict(name="librarians", friendlyName="Librarians"))
     group = api("user-groups", dict(name="elevate-pocket-id-admin", friendlyName="Elevate"))
     api(f"users/{daily}/user-groups", {"userGroupIds": [group["id"]]}, "PUT")
     api("clients", dict(id="elevator", name="Elevator", pkceEnabled=True,
                         callbackURLs=["https://localhost/callback"]))
     secret = api("clients/elevator/secrets", {})["secret"]
     resource = "apis/00000000-0000-0000-0000-000000000000"
-    scopes = {"users:read", "users:write", "admin-access:write"}
+    scopes = {"users:read", "users:write", "admin-access:write", "groups:read", "groups:write"}
     ids = [p["id"] for p in api(resource)["permissions"] if p["key"] in scopes]
     api(resource+"/clients/elevator", dict(clientAccess=True, clientPermissionIds=ids), "PUT")
     if os.getenv("BROWSER_TEST"):

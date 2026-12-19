@@ -2,6 +2,10 @@
 const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 
+const demo = process.env.COMPOSE_DEMO === '1'
+const issuer = demo ? 'https://id.localhost:8443' : 'http://localhost:19411'
+const app = demo ? 'https://elevator.localhost:8443' : 'http://localhost:19412'
+
 async function login(browser, link) {
   const page = await browser.newPage()
   page.setDefaultTimeout(8000)
@@ -18,13 +22,13 @@ async function login(browser, link) {
     await click('Continue')
   }
   const adminStatus = async () =>
-    (await page.request.get('http://localhost:19411/api/admin/users')).status()
+    (await page.request.get(issuer + '/api/admin/users')).status()
   await page.goto(link)
   await click('Sign in')
   await click('Stay signed in')
   await click('Add passkey')
   await page.waitForURL('**/settings/account')
-  await page.goto('http://localhost:19412')
+  await page.goto(app)
   await verify()
   return {page, click, verify, adminStatus, cdp}
 }
@@ -35,7 +39,7 @@ async function test(browser) {
   assert.equal(await adminStatus(), 403)
   const cookie = (await page.context().cookies()).find(c => c.name === '__Host-elevator')
   assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === 'Strict')
-  const forged = await page.request.post('http://localhost:19412/', {
+  const forged = await page.request.post(app + '/', {
     form: {action: 'panic', csrf: 'invalid'}
   })
   assert.equal(forged.status(), 403)
@@ -63,7 +67,7 @@ async function test(browser) {
   console.log('Passkey login, step-up, promotion, End now and panic passed')
 }
 
-chromium.launch({channel: 'chrome'}).then(async browser => {
+chromium.launch({channel: 'chrome', args: demo ? ['--ignore-certificate-errors-spki-list=' + process.env.DEMO_PINS] : []}).then(async browser => {
   try { await (process.env.REVIEW_LINK ? v2(browser) : test(browser)) } finally { await browser.close() }
 })
 

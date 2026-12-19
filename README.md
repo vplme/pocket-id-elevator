@@ -4,7 +4,41 @@ A single-instance Rust service for temporary Pocket ID v3 admin access. It uses 
 
 **Use a disposable staging instance first.** On startup and every minute, the worker demotes every admin outside the permanent list who lacks a current eligible grant. It also runs after grant changes. It never restores permanent admins. If any listed account is missing, disabled or no longer an admin, reconciliation stops, including expiry. Investigate health failures immediately.
 
-## Setup
+## Try it locally with Docker Compose
+
+This isolated demo starts Pocket ID 3.2.0, Elevator and Caddy on `127.0.0.1:8443`. Use a recent Docker Compose plugin, Chrome and a POSIX shell. Run from the repository root.
+
+```sh
+docker compose up -d --build --wait
+demo/open.sh daily
+```
+
+The launcher opens a one-time Pocket ID sign-in in a dedicated Chrome profile. Sign in, register a **demo** passkey, then open [Elevator](https://elevator.localhost:8443) in that same profile. Choose **pocket-id-admin**, enter a reason and verify with Pocket ID. Check the change in [Pocket ID](https://id.localhost:8443), then click **End now** in Elevator.
+
+To try approval, choose **library** and enroll a separate Elevator passkey. Submit a request. Run `demo/open.sh rootuser` in another terminal for the permanent admin's separate Chrome profile. Sign in, register the Pocket ID passkey, open Elevator, choose **library**, enroll a separate Elevator passkey and approve. Return to the daily profile, refresh and activate. The demo manages the `librarians` group. It doesn't include a downstream application.
+
+- The launcher verifies Caddy's current certificates inside Docker and passes their public key fingerprints to the dedicated browser profile. It doesn't change your computer's trust store. Ordinary browser profiles will warn about the demo CA. Use `CHROME=/path/to/chromium demo/open.sh daily` to select another executable. Close the demo profile before relaunching after certificate rotation.
+- On subsequent visits, use the same profile and passkey. The launcher generates a new one-time sign-in link on each run. Treat links as credentials. Anyone with local Docker access can sign in as either demo user.
+- The demo generates its secrets automatically. Data and credentials persist in project-specific Docker volumes. Edit [demo/policy.yaml.in](demo/policy.yaml.in) to experiment, then run `docker compose down` and start again. Leave the root placeholder intact. Seeding runs once and preserves changes to directory membership.
+- Stop with `docker compose down`. To **erase all demo data**, including the CA, accounts, passkeys in the server database and audit history, use `docker compose down -v`. Browser profiles in `~/.cache/pocket-id-elevator-demo/` and any credentials saved by the OS are separate.
+- Keep this setup local. It enables a bootstrap API key and a demo admin. Do not expose it or connect it to a real directory.
+
+### Test the running stack
+
+```sh
+docker compose run --rm smoke
+```
+
+The Docker-only smoke test checks readiness, the HTTPS trust chain, OIDC discovery and login redirects for both roles. For a full browser test on macOS or Linux, install Python 3, Node.js and Chrome.
+
+```sh
+npm install --no-save --package-lock=false playwright-core@1.66.1
+python3 demo/browser.py
+```
+
+This creates a temporary user, exercises passkey sign-in, promotion, End now and panic in headless Chrome, then deletes the test user. Audit records remain. Allow about 90 seconds. The tests below using `test-pocket-id.py` run against their own disposable instance.
+
+## Setup for an existing Pocket ID instance
 
 1. Keep a working break-glass admin on a hardware key. Copy [policy.example.yaml](policy.example.yaml) to `policy.yaml`. List **all** permanent admins by canonical user UUID. Eligibility is the union of user IDs and Pocket ID group names. Choose a default of 15, 30 or 60 minutes within the maximum. Set a whole-second freshness limit of 1–300 seconds. Protect policy changes with review and restart after changes.
 2. Create a confidential OIDC client with authorization code flow, PKCE, **Requires re-authentication** and the exact callback `https://elevator.example.org/callback`. Require passkey authentication in Pocket ID. The app checks signed ID tokens, nonce and fresh `auth_time`, which alone cannot identify the authentication method. Ensure OIDC subjects equal Pocket ID user IDs. Keep clocks synchronized.

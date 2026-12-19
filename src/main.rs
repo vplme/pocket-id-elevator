@@ -606,6 +606,17 @@ async fn connect_db(url: &str) -> Result<SqlitePool> {
 
 async fn migrate(db: &SqlitePool) -> Result<()> {
     let mut tx = db.begin().await?;
+    // Roll back before returning, not on drop, so the lock is released
+    // before the caller's next query.
+    if let Err(e) = apply_migrations(&mut tx).await {
+        tx.rollback().await?;
+        return Err(e);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn apply_migrations(tx: &mut sqlx::SqliteConnection) -> Result<()> {
     const MIGRATIONS: &[(i64, &str)] = &[
         (
             3,
@@ -635,7 +646,6 @@ async fn migrate(db: &SqlitePool) -> Result<()> {
                 .await?;
         }
     }
-    tx.commit().await?;
     Ok(())
 }
 

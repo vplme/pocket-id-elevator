@@ -16,6 +16,19 @@ header > div, header form, .brand, nav, summary {
 }
 header > div { justify-content: space-between; padding: 17px 0 }
 header form { font-size: 14px; color: #486073 }
+.account { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #e0eef9;
+  color: #24577d;
+  font-weight: 650;
+  text-transform: uppercase;
+}
 .brand { font-weight: 720; font-size: 18px; letter-spacing: -.03em; gap: 9px }
 .brand span { color: #9cabb7; font-weight: 400 }
 main { margin: 32px auto 64px }

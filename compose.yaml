@@ -1,0 +1,97 @@
+# Local demo only. All data, including the test CA, belongs to this project.
+services:
+  init:
+    image: python:3.13-alpine
+    volumes:
+      - ./demo:/demo:ro
+      - bootstrap:/bootstrap
+      - config:/config
+    command: ["python", "/demo/setup.py", "init"]
+
+  pocket-id:
+    image: ghcr.io/pocket-id/pocket-id:v3.2.0
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment:
+      APP_URL: https://id.localhost:8443
+      TRUST_PROXY: "true"
+      ANALYTICS_DISABLED: "true"
+      ENCRYPTION_KEY_FILE: /bootstrap/encryption
+      STATIC_API_KEY_FILE: /bootstrap/api
+    volumes:
+      - bootstrap:/bootstrap:ro
+      - pocket:/app/data
+
+  seed:
+    image: python:3.13-alpine
+    depends_on:
+      pocket-id: {condition: service_started}
+    volumes:
+      - ./demo:/demo:ro
+      - bootstrap:/bootstrap:ro
+      - config:/config
+    command: ["python", "/demo/setup.py", "seed"]
+
+  proxy:
+    image: caddy:2-alpine
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    ports:
+      - "127.0.0.1:8443:8443"
+    networks:
+      default:
+        aliases: [id.localhost, elevator.localhost]
+    volumes:
+      - ./demo/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /data/caddy/pki/authorities/local/root.crt"]
+      interval: 2s
+      retries: 30
+
+  trust:
+    image: python:3.13-alpine
+    depends_on:
+      proxy: {condition: service_healthy}
+    volumes:
+      - certificates:/certs:ro
+      - config:/config
+    command: ["sh", "-ec", "cp /certs/caddy/pki/authorities/local/root.crt /config/root.crt && chmod 444 /config/root.crt"]
+
+  elevator:
+    build: .
+    depends_on:
+      trust: {condition: service_completed_successfully}
+    environment:
+      ISSUER: https://id.localhost:8443
+      ORIGIN: https://elevator.localhost:8443
+      CLIENT_ID: interactive
+      SERVICE_ID: elevator
+      SSL_CERT_FILE: /config/root.crt
+    entrypoint: ["/bin/sh", "/demo/start.sh"]
+    volumes:
+      - ./demo:/demo:ro
+      - config:/config:ro
+      - elevator:/data
+    healthcheck:
+      test: ["CMD", "bash", "/demo/health.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  smoke:
+    image: python:3.13-alpine
+    profiles: [test]
+    depends_on:
+      elevator: {condition: service_healthy}
+    volumes:
+      - ./demo:/demo:ro
+      - config:/config:ro
+    command: ["python", "/demo/setup.py", "smoke"]
+
+volumes:
+  bootstrap:
+  pocket:
+  config:
+  certificates:
+  elevator:

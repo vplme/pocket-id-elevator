@@ -1,0 +1,12 @@
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+https://id.localhost:8443 {
+    tls internal
+    reverse_proxy pocket-id:1411
+}
+https://elevator.localhost:8443 {
+    tls internal
+    reverse_proxy elevator:8080
+}

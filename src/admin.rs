@@ -101,6 +101,7 @@ impl App {
         approval::expire(&self.db).await?;
         // Persist policy changes so restoring membership cannot revive a grant.
         let mut tx = self.db.begin().await?;
+        let mut admins = std::collections::HashMap::<String, (i64, String)>::new();
         for (uid, started, ends, reason, name) in
             sqlx::query_as::<_, (String, i64, i64, String, String)>(
                 "SELECT uid,started,ends,reason,role FROM grants WHERE revoked IS NULL",
@@ -118,6 +119,9 @@ impl App {
             }) {
                 ("Policy revoked", at)
             } else {
+                if name == ADMIN && admins.get(&uid).is_none_or(|(end, _)| ends > *end) {
+                    admins.insert(uid, (ends, reason));
+                }
                 continue;
             };
             sqlx::query(
@@ -148,7 +152,7 @@ impl App {
             if self.policy.permanent_admins.contains(&u.id) {
                 continue;
             }
-            let grant=sqlx::query_as::<_,(i64,String)>("SELECT ends,reason FROM grants WHERE role='pocket-id-admin' AND uid=? AND revoked IS NULL ORDER BY ends DESC LIMIT 1").bind(&u.id).fetch_optional(&self.db).await?;
+            let grant = admins.remove(&u.id);
             let desired =
                 self.policy.roles.admin.allows(&u) && grant.as_ref().is_some_and(|g| g.0 > now());
             if desired == u.is_admin {

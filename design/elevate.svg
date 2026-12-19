@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1254" height="1254" viewBox="0 0 1254 1254" role="img" aria-labelledby="title">
+  <title id="title">Elevate</title>
+  <defs>
+    <rect id="tile" x="48" y="60" width="1154" height="1151" rx="340"/>
+    <path id="mint" d="M309 550 569 308 Q625 261 681 308 L938 550
+      C1011 621 906 733 832 661 L649 495 Q625 474 601 495 L416 661
+      C343 732 237 621 309 550Z"/>
+    <path id="teal" d="M320 851 570 620 Q625 577 680 620 L929 851
+      C1000 920 898 1027 826 958 L648 802 Q625 783 602 802 L423 958
+      C351 1027 249 920 320 851Z"/>
+
+    <linearGradient id="graphite" x2=".95" y2="1">
+      <stop stop-color="#657888"/><stop offset=".34" stop-color="#354453"/>
+      <stop offset=".8" stop-color="#1b2833"/><stop offset="1" stop-color="#435162"/>
+    </linearGradient>
+    <radialGradient id="reflection" cx=".5" cy=".5" r=".5">
+      <stop stop-color="#e9f2ff" stop-opacity=".85"/>
+      <stop offset=".5" stop-color="#d5e0ed" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#c1ccdc" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="light">
+      <stop stop-color="#00613f"/><stop offset=".45" stop-color="#00583c" stop-opacity=".82"/>
+      <stop offset="1" stop-color="#0a523c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".36" y2="1">
+      <stop stop-color="#edf6ff"/><stop offset=".38" stop-color="#94a7ba"/>
+      <stop offset=".8" stop-color="#667384"/><stop offset="1" stop-color="#c4d2e0"/>
+    </linearGradient>
+    <linearGradient id="upper" x1="0" y1=".15" x2=".95" y2=".85">
+      <stop stop-color="#d6fff1"/><stop offset=".43" stop-color="#91f2c4"/>
+      <stop offset=".78" stop-color="#6ce8af"/><stop offset="1" stop-color="#50d49f"/>
+    </linearGradient>
+    <linearGradient id="lower" x1=".2" y1=".1" x2=".8" y2=".9">
+      <stop stop-color="#34ebca"/><stop offset=".45" stop-color="#00cba5"/>
+      <stop offset="1" stop-color="#009480"/>
+    </linearGradient>
+    <linearGradient id="shine" x2=".25" y2="1">
+      <stop stop-color="white"/><stop offset=".55" stop-color="#bcffe8"/>
+      <stop offset="1" stop-color="#9affc6"/>
+    </linearGradient>
+    <filter id="bloom" x="-50%" y="-70%" width="200%" height="240%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="51"/>
+    </filter>
+    <filter id="soft" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="12"/></filter>
+    <filter id="fine" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="2.3"/></filter>
+    <clipPath id="frame"><use xlink:href="#tile"/></clipPath>
+    <clipPath id="faces"><use xlink:href="#mint"/><use xlink:href="#teal"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <use xlink:href="#tile" fill="url(#graphite)"/>
+    <ellipse cx="626" cy="772" rx="503" ry="677" fill="url(#light)"/>
+    <ellipse rx="376" ry="171" transform="translate(204 153) rotate(-33)" fill="url(#reflection)"/>
+    <ellipse rx="353" ry="122" transform="translate(1051 1155) rotate(-37)" fill="url(#reflection)" opacity=".34"/>
+    <g fill="none" stroke="url(#rim)">
+      <use xlink:href="#tile" stroke-width="31" filter="url(#soft)" opacity=".5"/>
+      <rect x="59" y="71" width="1132" height="1129" rx="329" stroke-width="5" filter="url(#fine)"/>
+      <use xlink:href="#tile" stroke-width="4"/>
+    </g>
+    <g filter="url(#bloom)" opacity=".43">
+      <use xlink:href="#mint" fill="#58efa5"/>
+      <use xlink:href="#teal" fill="#00d796"/>
+    </g>
+  </g>
+
+  <use xlink:href="#mint" fill="url(#upper)"/>
+  <use xlink:href="#teal" fill="url(#lower)"/>
+  <g clip-path="url(#faces)" fill="none">
+    <g filter="url(#soft)" stroke-width="27">
+      <use xlink:href="#mint" stroke="url(#shine)"/>
+      <use xlink:href="#teal" stroke="#45ffdf"/>
+    </g>
+    <g filter="url(#fine)" stroke-width="6">
+      <use xlink:href="#mint" stroke="url(#shine)"/>
+      <use xlink:href="#teal" stroke="#82ffeb"/>
+    </g>
+  </g>
+</svg>

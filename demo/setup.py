@@ -39,13 +39,15 @@ def init():
             save(BOOT / name, secrets.token_hex(32))
 
 
-def request(path, body=None, method=None):
-    req = Request("http://pocket-id:1411/api/admin/" + path,
-                  data=json.dumps(body).encode() if body is not None else None,
+def request(path, body=None, method=None, content_type="application/json"):
+    if body is not None and not isinstance(body, bytes):
+        body = json.dumps(body).encode()
+    req = Request("http://pocket-id:1411/api/admin/" + path, data=body,
                   headers={"X-API-KEY": (BOOT / "api").read_text(),
-                           "Content-Type": "application/json"}, method=method)
+                           "Content-Type": content_type}, method=method)
     with local.open(req, timeout=5) as response:
-        return None if response.status == 204 else json.load(response)
+        data = response.read()
+        return json.loads(data) if data else None
 
 
 def api(path, body=None):
@@ -68,6 +70,19 @@ def client(name, callback):
         })
     if not (CONFIG / name).exists():
         save(CONFIG / name, api(f"clients/{name}/secrets", {})["secret"])
+
+
+def client_logo(name):
+    if api(f"clients/{name}")["hasLogo"]:
+        return
+    boundary = secrets.token_hex(16)
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="elevate.png"\r\n'
+        "Content-Type: image/png\r\n\r\n"
+    ).encode() + Path("/elevate.png").read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    request(f"clients/{name}/logo?light=true", body,
+            content_type=f"multipart/form-data; boundary={boundary}")
 
 
 def seed():
@@ -101,6 +116,8 @@ def seed():
             raise RuntimeError("Pocket ID permissions unavailable")
         request(RESOURCE + "/clients/elevator", {"clientAccess": True, "clientPermissionIds": ids}, "PUT")
         save(CONFIG / "root-id", users["rootuser"]["id"])
+    for name in ("interactive", "elevator"):
+        client_logo(name)
     root = (CONFIG / "root-id").read_text()
     if not api("users/" + root)["isAdmin"]:
         raise RuntimeError("Demo permanent admin missing")
@@ -119,6 +136,26 @@ def smoke():
     with http.open(ID + "/.well-known/openid-configuration", timeout=5) as response:
         metadata = json.load(response)
     assert metadata["issuer"] == ID
+    with http.open(APP + "/launch", timeout=5) as response:
+        page = response.read().decode()
+        assert "img-src 'self'" in response.headers["Content-Security-Policy"]
+    for path, mime in [("/favicon.ico", "image/x-icon"), ("/elevate.svg", "image/svg+xml"),
+                       ("/apple-touch-icon.png", "image/png"), ("/site.webmanifest", "application/manifest+json")]:
+        assert f'href="{path}"' in page
+        with http.open(APP + path, timeout=5) as response:
+            assert response.headers.get_content_type() == mime
+            if path == "/site.webmanifest":
+                icons = json.load(response)["icons"]
+            else:
+                assert response.read()
+    assert {icon["sizes"] for icon in icons} == {"192x192", "512x512"}
+    for icon in icons:
+        with http.open(APP + icon["src"], timeout=5) as response:
+            assert response.headers.get_content_type() == icon["type"]
+            assert response.read(8) == b"\x89PNG\r\n\x1a\n"
+    for name in ("interactive", "elevator"):
+        with http.open(f"{ID}/api/clients/{name}/logo?light=true", timeout=5) as response:
+            assert response.headers.get_content_maintype() == "image"
     for role in ["pocket-id-admin", "library"]:
         try:
             http.open(APP + "/?role=" + role, timeout=5)
@@ -134,7 +171,7 @@ def smoke():
             assert "__Host-elevator=" in err.headers["Set-Cookie"]
         else:
             raise RuntimeError("Expected login redirect")
-    print("PASS: verified TLS, OIDC discovery, both role redirects, session cookie and PKCE")
+    print("PASS: verified icons, TLS, OIDC discovery, both role redirects, session cookie and PKCE")
 
 
 def create_test():

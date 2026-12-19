@@ -1,8 +1,7 @@
-<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Admin access · Pocket ID</title><link rel="stylesheet" href="/style.css">
+{% include "head.html" %}
+<title>Admin access · Pocket ID</title>
 <main>
-<header><small>POCKET ID / ELEVATOR</small><form method="post"><input type="hidden" name="csrf" value="{{csrf}}">{{name}} <button class="quiet" name="action" value="logout">Sign out</button></form></header>
+<header>{% include "brand.html" %}<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">{{name}} <button class="quiet" name="action" value="logout">Sign out</button></form></header>
 {% if roles.len()>1 %}<nav aria-label="Roles">{% for name in roles %}<a href="/?role={{name}}" {% if *name==selected %}aria-current="page"{% endif %}>{{name}}</a>{% endfor %}</nav>{% endif %}
 {% if !group.is_empty() %}
 <h1>{{selected}}</h1>

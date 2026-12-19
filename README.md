@@ -1,4 +1,4 @@
-# Pocket ID Elevator
+# <img src="design/elevate.svg" width="40" alt=""> Pocket ID Elevator
 
 A single-instance Rust service for temporary Pocket ID v3 admin access. It uses server-rendered forms, a server-side session and SQLite. The admin role and named Pocket ID group roles each support optional approvals and separate WebAuthn passkeys.
 
@@ -29,7 +29,7 @@ To try approval, choose **library** and enroll a separate Elevator passkey. Subm
 docker compose run --rm smoke
 ```
 
-The Docker-only smoke test checks readiness, the HTTPS trust chain, OIDC discovery and login redirects for both roles. For a full browser test on macOS or Linux, install Python 3, Node.js and Chrome.
+The Docker-only smoke test checks app icons, client logos, readiness, the HTTPS trust chain, OIDC discovery and login redirects for both roles. For a full browser test on macOS or Linux, install Python 3, Node.js and Chrome.
 
 ```sh
 npm install --no-save --package-lock=false playwright-core@1.66.1
@@ -64,6 +64,8 @@ docker run -d --name elevator --restart unless-stopped \
   -e ISSUER -e ORIGIN -e CLIENT_ID -e CLIENT_SECRET \
   -e SERVICE_ID -e SERVICE_SECRET pocket-id-elevator
 ```
+
+For a matching Pocket ID client logo, upload [Elevate PNG](design/icons/elevate-512.png) to the client in Pocket ID. The demo sets this logo automatically for both clients when missing.
 
 Use one replica, persistent SQLite storage writable by UID 65532 and consistent backups. Restoring an old database can restore revoked grants. Review grants before restarting. Restrict admin API reachability to trusted systems. Disable callback query logging at the proxy. Rate-limit by source at the proxy in addition to the application-wide limits. Keep port 9090 private on loopback. Monitor /health and /metrics there and independently alert on unexpected long-lived admins.
 

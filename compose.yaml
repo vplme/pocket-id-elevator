@@ -29,6 +29,7 @@ services:
     volumes:
       - ./demo:/demo:ro
       - bootstrap:/bootstrap:ro
+      - ./design/icons/elevate-512.png:/elevate.png:ro
       - config:/config
     command: ["python", "/demo/setup.py", "seed"]
 

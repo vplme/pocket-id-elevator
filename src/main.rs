@@ -373,7 +373,7 @@ async fn action(
                 }
                 a.audit(&i.id, "Sessions revoked", "Panic").await?;
                 sync?;
-                return Ok(Html("Sessions revoked. <a href='/'>Sign in</a>").into_response());
+                return Ok(Html(Revoked.render()?).into_response());
             }
             sync?;
         }
@@ -381,6 +381,14 @@ async fn action(
     }
     back(name)
 }
+#[derive(Template)]
+#[template(path = "launch.html")]
+struct Launch;
+
+#[derive(Template)]
+#[template(path = "revoked.html")]
+struct Revoked;
+
 #[derive(Template)]
 #[template(path = "home.html")]
 struct Home<'a> {
@@ -546,6 +554,10 @@ async fn migrate(db: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
+fn asset(mime: &'static str, data: &'static [u8]) -> axum::routing::MethodRouter<Shared> {
+    get(move || async move { ([("content-type", mime)], data) })
+}
+
 async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -601,7 +613,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         .route("/", get(home).post(action))
         .route(
             "/launch",
-            get(|| async { Html(include_str!("../templates/launch.html")) }),
+            get(|| async { Launch.render().map(Html).map_err(Error::from) }),
         )
         .route(
             "/draft.js",
@@ -628,10 +640,49 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
             get(|| async { ([("content-type", "text/css")], include_str!("style.css")) }),
         )
         .layer(sessions)
+        .route(
+            "/elevate.svg",
+            asset("image/svg+xml", include_bytes!("../design/elevate.svg")),
+        )
+        .route(
+            "/site.webmanifest",
+            asset(
+                "application/manifest+json",
+                include_bytes!("site.webmanifest"),
+            ),
+        )
+        .route(
+            "/favicon.ico",
+            asset(
+                "image/x-icon",
+                include_bytes!("../design/icons/favicon.ico"),
+            ),
+        )
+        .route(
+            "/apple-touch-icon.png",
+            asset(
+                "image/png",
+                include_bytes!("../design/icons/apple-touch-icon.png"),
+            ),
+        )
+        .route(
+            "/elevate-192.png",
+            asset(
+                "image/png",
+                include_bytes!("../design/icons/elevate-192.png"),
+            ),
+        )
+        .route(
+            "/elevate-512.png",
+            asset(
+                "image/png",
+                include_bytes!("../design/icons/elevate-512.png"),
+            ),
+        )
         .layer(tower_http::limit::RequestBodyLimitLayer::new(16384))
         .with_state(a.clone());
     let csp = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; form-action 'self' {}; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self' {}; frame-ancestors 'none'; base-uri 'none'",
         a.issuer
     );
     for (key, value) in [

@@ -2,6 +2,7 @@ FROM rust:1-bookworm AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock policy.example.yaml ./
 COPY src src
+COPY design design
 COPY templates templates
 RUN cargo build --locked --release
 

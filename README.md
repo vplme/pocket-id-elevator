@@ -1,6 +1,6 @@
 # Pocket ID Elevator
 
-A single-instance Rust service for temporary Pocket ID v3 admin access. It uses server-rendered forms, a server-side session and SQLite. The Pocket ID admin role supports optional approvals and separate WebAuthn passkeys.
+A single-instance Rust service for temporary Pocket ID v3 admin access. It uses server-rendered forms, a server-side session and SQLite. The admin role and named Pocket ID group roles each support optional approvals and separate WebAuthn passkeys.
 
 **Use a disposable staging instance first.** On startup and every minute, the worker demotes every admin outside the permanent list who lacks a current eligible grant. It also runs after grant changes. It never restores permanent admins. If any listed account is missing, disabled or no longer an admin, reconciliation stops, including expiry. Investigate health failures immediately.
 
@@ -41,7 +41,19 @@ In staging, sign in, request 15 minutes with a reason, verify a new passkey chal
 
 The callback uses a same-site Continue form to retain Strict cookies after cross-site redirects. Sessions are held in memory and disappear on restart. Grant times are UTC. The dashboard shows recorded grants, which may temporarily differ from Pocket ID. Expiry is enforced on the next successful reconciliation. Downtime or API failures extend actual access. Failed emergency session revocation needs manual follow-up. Demotion cannot undo actions taken while elevated or remove credentials created during that window.
 
-Downstream group elevation and the elevation CLI are deferred.
+### Request access from a terminal
+
+Install the client on your workstation with `cargo install --locked --path . --bin elevate`. The client needs only the public elevator origin and your browser.
+
+```sh
+export ELEVATOR_URL=https://elevator.example.org
+elevate 30m "Rotate client secret"
+elevate --role library 3h "Update catalog"
+```
+
+The CLI opens a draft for review in your default browser. Complete authentication and any approvals there. A successful command means the browser opened. It does not confirm access. To print a link instead, place `--print-url` before the other arguments.
+
+The reason travels in the URL fragment. The launcher clears the fragment before sign-in and keeps the draft in tab session storage for up to five minutes of validity. Reasons can appear in shell history and printed links, and are recorded in the audit log after submission. Never include secrets. Browser handoff requires JavaScript and session storage.
 
 Run `python3 test-pocket-id.py` with Docker and port 19411 available for an isolated Pocket ID v3.2.0 test. It provisions disposable accounts and a service client, tests discovery, group eligibility, promotion, simulated expiry, permanent admin protection and the session deletion response, then stops the container. It bypasses interactive login and does not create a browser session.
 

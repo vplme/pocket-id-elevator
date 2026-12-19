@@ -11,8 +11,9 @@
 {% else %}<h1>Admin access</h1>
 <p>Pocket ID currently reports <strong>{% if admin %}administrator{% else %}standard user{% endif %}</strong> access.</p>{% endif %}
 {% if !healthy %}<p role="alert">Admin changes are unconfirmed. Verify access directly in Pocket ID.</p>{% endif %}
+<p id="draft" hidden></p>
 <section>
-<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">
+<form method="post" {% if active.is_empty() && !waiting && allowed && (!separate || !keys.is_empty()) %}id="request" data-role="{{selected}}"{% endif %}><input type="hidden" name="csrf" value="{{csrf}}">
 {% if !active.is_empty() %}
 <h2>Grant active until {{active}} UTC</h2><button name="action" value="end">End now</button>
 {% else if waiting %}<h2>Request submitted</h2><button name="action" value="end">Cancel request</button>
@@ -65,4 +66,4 @@
 <details><summary>Audit log</summary>{% for (at,id,event,reason) in events %}<article><b>{{event}}</b> · {{reason}}<br>{{at}} UTC · {{id}}</article>{% else %}No events yet.{% endfor %}</details>
 <details><summary>Emergency sign-out</summary><p>End grants across all roles and revoke all your Pocket ID sessions and application grants.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><button class="danger" name="action" value="panic">Sign out everywhere</button></form></details>
-</main></html>
+</main><script src="/draft.js"></script></html>

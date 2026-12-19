@@ -603,6 +603,19 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         .with_expiry(Expiry::OnInactivity(time::Duration::minutes(10)));
     let mut web = Router::new()
         .route("/", get(home).post(action))
+        .route(
+            "/launch",
+            get(|| async { Html(include_str!("../templates/launch.html")) }),
+        )
+        .route(
+            "/draft.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("draft.js"),
+                )
+            }),
+        )
         .route("/passkey", axum::routing::post(keys::finish))
         .route(
             "/passkey.js",

@@ -96,9 +96,13 @@ async function v2(browser) {
   await prove(daily)
   await page.getByText(/Grant active until/).waitFor()
   assert.equal(await adminStatus(), 200)
-  await page.getByRole('link', {name:'library'}).click()
-  await page.locator('[name=minutes]').selectOption('180')
-  await page.locator('[name=reason]').fill('Library maintenance')
+  const draft = require('node:child_process').execFileSync('cargo',
+    ['run','--locked','--quiet','--bin','elevate','--','--print-url','--role','library','3h','Library & archives'],
+    {encoding:'utf8', env:{...process.env,ELEVATOR_URL:'https://example.org'}}).trim()
+  await page.goto(draft.replace('https://example.org','http://localhost:19412'))
+  await page.getByText(/Review the prefilled/).waitFor()
+  assert.equal(await page.locator('[name=minutes]').inputValue(), '180')
+  assert.equal(await page.locator('[name=reason]').inputValue(), 'Library & archives')
   await click('Verify with separate passkey')
   await prove(daily)
   await page.getByText(/Grant active until/).waitFor()

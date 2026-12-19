@@ -1,5 +1,6 @@
 [package]
 name = "pocket-id-elevator"
+default-run = "pocket-id-elevator"
 version = "0.1.0"
 edition = "2024"
 

@@ -29,7 +29,10 @@ pub async fn resets(db: &SqlitePool, policy: &Policy, at: i64) -> Result<()> {
             sqlx::query("UPDATE grants SET revoked=unixepoch() WHERE role=? AND uid=? AND revoked IS NULL AND ends>unixepoch()").bind(name).bind(uid).execute(&mut *tx).await?;
             sqlx::query("UPDATE requests SET state='Cancelled' WHERE role=? AND state IN ('Pending','Approved') AND (uid=? OR id IN (SELECT request FROM votes WHERE voter=?))").bind(name).bind(uid).bind(uid).execute(&mut *tx).await?;
         }
-        sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,'Passkey reset',?)")
+        let applied = now();
+        invalidate(&mut tx, uid, "reset", "", applied).await?;
+        sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(?,?,'Passkey reset',?)")
+            .bind(applied)
             .bind(uid)
             .bind(&reset.requested)
             .execute(&mut *tx)

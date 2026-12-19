@@ -21,6 +21,8 @@ Roles can instead require a separate WebAuthn passkey for requests, votes and ac
 
 SQLite persists requests, votes, grants, audit events, passkey records, applied resets and managed group IDs. Grant times are UTC. On restart, changes to the role configuration or permanent admin list close pending and approved requests. Identical rules preserve them until their deadline.
 
+SQLite stores the latest emergency sign-out and passkey reset times per user and the latest End now time per user and role. Each cutoff commits with the corresponding audit event. Removing audit history cannot reopen an invalidated flow.
+
 ## Reconciliation and expiry
 
 The worker compares active, eligible grants with Pocket ID at startup, every minute and after grant changes. The dashboard shows both recorded grants and observed access because they can differ between runs.

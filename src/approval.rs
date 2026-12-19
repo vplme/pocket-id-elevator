@@ -102,8 +102,17 @@ pub async fn apply(
     let rules = role.rules(users);
     let mut tx = db.begin().await?;
     let actor = intent.uid();
-    if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event IN ('Panic','End now','Passkey reset') AND at>=?)")
-        .bind(actor).bind(started).fetch_one(&mut *tx).await? {return Ok(false)}
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM invalidations WHERE uid=? AND role IN ('',?) AND at>=?)",
+    )
+    .bind(actor)
+    .bind(name)
+    .bind(started)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        return Ok(false);
+    }
     let eligible = |id: &str| {
         users.iter().any(|u| {
             u.id == id

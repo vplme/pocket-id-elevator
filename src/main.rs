@@ -132,7 +132,7 @@ impl App {
             return Ok(None);
         };
         let invalid: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event='Panic' AND at>=?)",
+            "SELECT EXISTS(SELECT 1 FROM invalidations WHERE uid=? AND kind='panic' AND at>=?)",
         )
         .bind(&i.id)
         .bind(i.issued)
@@ -257,6 +257,50 @@ async fn callback(State(a): State<Shared>, s: Session, Query(c): Query<Callback>
 fn back(name: &str) -> Web {
     Ok(Redirect::to(&format!("/?role={name}")).into_response())
 }
+async fn invalidate(
+    db: &mut sqlx::SqliteConnection,
+    uid: &str,
+    kind: &str,
+    role: &str,
+    at: i64,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO invalidations(uid,kind,role,at) VALUES(?,?,?,?)
+        ON CONFLICT(uid,kind,role) DO UPDATE SET at=max(at,excluded.at)",
+    )
+    .bind(uid)
+    .bind(kind)
+    .bind(role)
+    .bind(at)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn end_access(db: &SqlitePool, uid: &str, name: &str, panic: bool) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE requests SET state='Cancelled' WHERE (? OR role=?) AND uid=? AND state IN ('Pending','Approved')").bind(panic).bind(name).bind(uid).execute(&mut *tx).await?;
+    sqlx::query("UPDATE grants SET revoked=unixepoch() WHERE (? OR role=?) AND uid=? AND revoked IS NULL AND ends>unixepoch()").bind(panic).bind(name).bind(uid).execute(&mut *tx).await?;
+    let at = now();
+    invalidate(
+        &mut tx,
+        uid,
+        if panic { "panic" } else { "end" },
+        if panic { "" } else { name },
+        at,
+    )
+    .await?;
+    sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(?,?,?,?)")
+        .bind(at)
+        .bind(uid)
+        .bind(if panic { "Panic" } else { "End now" })
+        .bind(if panic { "All roles" } else { name })
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn grant(
     db: &mut sqlx::SqliteConnection,
     name: &str,
@@ -266,9 +310,9 @@ async fn grant(
     Ok(sqlx::query("INSERT INTO grants(role,uid,started,ends,reason,revoked)
         SELECT ?,?,unixepoch(),unixepoch()+?,?,NULL
         WHERE NOT EXISTS(SELECT 1 FROM grants WHERE role=? AND uid=? AND revoked IS NULL AND ends>unixepoch())
-        AND NOT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event IN ('Panic','End now') AND at>=?)")
+        AND NOT EXISTS(SELECT 1 FROM invalidations WHERE uid=? AND role IN ('',?) AND at>=?)")
         .bind(name).bind(&r.uid).bind((r.minutes*60)as i64).bind(&r.reason)
-        .bind(name).bind(&r.uid).bind(&r.uid).bind(started)
+        .bind(name).bind(&r.uid).bind(&r.uid).bind(name).bind(started)
         .execute(db).await?.rows_affected()==1)
 }
 #[derive(Deserialize)]
@@ -344,16 +388,7 @@ async fn action(
             let panic = f.action == "panic";
             {
                 let _guard = a.lock.lock().await;
-                let mut tx = a.db.begin().await?;
-                sqlx::query("UPDATE requests SET state='Cancelled' WHERE (? OR role=?) AND uid=? AND state IN ('Pending','Approved')").bind(panic).bind(name).bind(&i.id).execute(&mut *tx).await?;
-                sqlx::query("UPDATE grants SET revoked=unixepoch() WHERE (? OR role=?) AND uid=? AND revoked IS NULL AND ends>unixepoch()").bind(panic).bind(name).bind(&i.id).execute(&mut *tx).await?;
-                sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,?,?)")
-                    .bind(&i.id)
-                    .bind(if panic { "Panic" } else { "End now" })
-                    .bind(if panic { "All roles" } else { name })
-                    .execute(&mut *tx)
-                    .await?;
-                tx.commit().await?;
+                end_access(&a.db, &i.id, name, panic).await?;
             }
             let sync = a.reconcile().await;
             if panic {
@@ -535,10 +570,13 @@ fn validate_origin(url: &str) -> Result<()> {
 
 async fn migrate(db: &SqlitePool) -> Result<()> {
     let mut tx = db.begin().await?;
-    const MIGRATIONS: &[(i64, &str)] = &[(
-        3,
-        concat!(include_str!("schema.sql"), "\n", include_str!("v3.sql")),
-    )];
+    const MIGRATIONS: &[(i64, &str)] = &[
+        (
+            3,
+            concat!(include_str!("schema.sql"), "\n", include_str!("v3.sql")),
+        ),
+        (4, include_str!("v4.sql")),
+    ];
     let version = sqlx::query_scalar::<_, i64>("PRAGMA user_version")
         .fetch_one(&mut *tx)
         .await?;

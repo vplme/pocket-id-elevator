@@ -583,3 +583,84 @@ async fn failed_migration_rolls_back_and_unknown_versions_are_rejected() -> Resu
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn end_is_role_scoped_and_panic_survives_audit_cleanup() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    migrate(&db).await?;
+    let mut policy: Policy = yaml_serde::from_str(&format!("{CONFIG}{GROUP_ROLE}"))?;
+    let users = [User {
+        id: random(),
+        username: random(),
+        is_admin: false,
+        disabled: false,
+        user_groups: None,
+    }];
+    let uid = &users[0].id;
+    policy.roles.admin.eligible.users.push(uid.clone());
+    policy
+        .roles
+        .groups
+        .get_mut("library")
+        .unwrap()
+        .eligible
+        .users
+        .push(uid.clone());
+    let started = now();
+    let request = |name: &'static str| {
+        approval::apply(
+            &db,
+            &policy,
+            name,
+            &users,
+            Intent::Request(Request {
+                uid: uid.clone(),
+                minutes: 30,
+                reason: "test".into(),
+            }),
+            started,
+        )
+    };
+    end_access(&db, uid, "library", false).await?;
+    assert!(!request("library").await?);
+    assert!(request(ADMIN).await?);
+    end_access(&db, uid, "library", true).await?;
+    sqlx::query("DELETE FROM audit").execute(&db).await?;
+    assert!(!request(ADMIN).await?);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM grants WHERE revoked IS NULL")
+            .fetch_one(&db)
+            .await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn migrate_v3_cutoffs() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    sqlx::raw_sql(concat!(
+        include_str!("schema.sql"),
+        include_str!("v3.sql"),
+        "PRAGMA user_version=3;
+         INSERT INTO audit VALUES(1,'a','End now','User requested'),(2,'a','End now','library'),
+          (3,'a','Panic','All roles'),(4,'a','Panic','All roles'),(5,'a','Passkey reset','test');"
+    ))
+    .execute(&db)
+    .await?;
+    migrate(&db).await?;
+    assert_eq!(
+        sqlx::query_as::<_, (String, String, i64)>(
+            "SELECT kind,role,at FROM invalidations WHERE uid='a' ORDER BY at"
+        )
+        .fetch_all(&db)
+        .await?,
+        [
+            ("end".into(), ADMIN.into(), 1),
+            ("end".into(), "library".into(), 2),
+            ("panic".into(), "".into(), 4),
+            ("reset".into(), "".into(), 5)
+        ]
+    );
+    Ok(())
+}

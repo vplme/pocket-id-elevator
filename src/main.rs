@@ -540,7 +540,12 @@ fn required(key: &str) -> Result<String> {
 }
 #[tokio::main]
 async fn main() -> Result<()> {
+    if env::args().nth(1).is_some_and(|a| a == "--version") {
+        println!("pocket-id-elevator {}", env!("APP_VERSION"));
+        return Ok(());
+    }
     tracing_subscriber::fmt().json().init();
+    tracing::info!(version = env!("APP_VERSION"), "starting");
     let policy: Policy = yaml_serde::from_str(&std::fs::read_to_string(
         env::var("POLICY").unwrap_or("policy.yaml".into()),
     )?)?;

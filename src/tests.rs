@@ -142,7 +142,7 @@ async fn pocket_id_live() -> Result<()> {
     a.reconcile().await?;
     assert!(read(&a, &token, &r.uid).await?);
     monitor::check(&a.policy, &a.issuer).await?;
-    sqlx::query("UPDATE grants SET ends=unixepoch()-1")
+    sqlx::query("UPDATE grants SET started=unixepoch()-901,ends=unixepoch()-1")
         .execute(&a.db)
         .await?;
     a.db.close().await;
@@ -164,7 +164,7 @@ async fn pocket_id_live() -> Result<()> {
     a.policy.validate()?;
     groups::configure(&a).await?;
     sqlx::query(
-        "INSERT INTO grants VALUES(?,unixepoch(),unixepoch()+1800,'group test',NULL,'library')",
+        "INSERT INTO grants(uid,started,ends,reason,revoked,role) VALUES(?,unixepoch(),unixepoch()+1800,'group test',NULL,'library')",
     )
     .bind(&r.uid)
     .execute(&a.db)
@@ -182,9 +182,11 @@ async fn pocket_id_live() -> Result<()> {
     assert!(member(&a, &token).await?);
     assert!(!read(&a, &token, &r.uid).await?);
     groups::configure(&a).await?;
-    sqlx::query("UPDATE grants SET ends=unixepoch()-1 WHERE role='library'")
-        .execute(&a.db)
-        .await?;
+    sqlx::query(
+        "UPDATE grants SET started=unixepoch()-901,ends=unixepoch()-1 WHERE role='library'",
+    )
+    .execute(&a.db)
+    .await?;
     a.reconcile().await?;
     assert!(!member(&a, &token).await?);
     let id: String = sqlx::query_scalar("SELECT id FROM managed_groups WHERE role='library'")
@@ -214,7 +216,7 @@ async fn pocket_id_live() -> Result<()> {
     assert!(!member(&a, &token).await?);
     // Retirement clears the old target and cannot transfer the grant.
     sqlx::query(
-        "INSERT INTO grants VALUES(?,unixepoch(),unixepoch()+1800,'retire',NULL,'library')",
+        "INSERT INTO grants(uid,started,ends,reason,revoked,role) VALUES(?,unixepoch(),unixepoch()+1800,'retire',NULL,'library')",
     )
     .bind(&r.uid)
     .execute(&a.db)
@@ -672,5 +674,58 @@ async fn migrate_v3_cutoffs() -> Result<()> {
             ("reset".into(), "".into(), 5)
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_preserves_votes_keys_and_audit_without_replaying_triggers() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    sqlx::raw_sql(concat!(
+        include_str!("schema.sql"),
+        include_str!("v3.sql"),
+        "PRAGMA user_version=3;
+         INSERT INTO grants VALUES('a',1,901,'work',NULL,'library');
+         INSERT INTO requests VALUES('r','b',15,'work',900,'Approved','library');
+         INSERT INTO votes VALUES('r','c');
+         INSERT INTO passkeys VALUES('k','b','key','credential','data');
+         INSERT INTO resets VALUES('b',42);
+         INSERT INTO managed_groups VALUES('library','g','readers');"
+    ))
+    .execute(&db)
+    .await?;
+    migrate(&db).await?;
+    migrate(&db).await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit")
+            .fetch_one(&db)
+            .await?,
+        2
+    );
+    for query in [
+        "SELECT 1 FROM grants WHERE role='library' AND ends=901 AND revoked IS NULL",
+        "SELECT 1 FROM requests JOIN votes ON votes.request=requests.id WHERE state='Approved' AND voter='c'",
+        "SELECT 1 FROM passkeys WHERE uid='b' AND credential='credential' AND data='data'",
+        "SELECT 1 FROM resets WHERE uid='b' AND requested=42",
+        "SELECT 1 FROM managed_groups WHERE role='library' AND id='g'",
+    ] {
+        assert!(
+            sqlx::query(query).fetch_optional(&db).await?.is_some(),
+            "{query}"
+        );
+    }
+    for invalid in [
+        "UPDATE grants SET ends=started",
+        "UPDATE requests SET state='Unknown'",
+        "UPDATE requests SET minutes=0",
+        "INSERT INTO votes VALUES('missing','v')",
+        "UPDATE passkeys SET id=NULL",
+        "UPDATE resets SET uid=NULL",
+        "UPDATE managed_groups SET role=NULL",
+    ] {
+        assert!(
+            sqlx::query(invalid).execute(&db).await.is_err(),
+            "{invalid}"
+        );
+    }
     Ok(())
 }

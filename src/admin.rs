@@ -102,9 +102,9 @@ impl App {
         // Persist policy changes so restoring membership cannot revive a grant.
         let mut tx = self.db.begin().await?;
         let mut admins = std::collections::HashMap::<String, (i64, String)>::new();
-        for (uid, started, ends, reason, name) in
-            sqlx::query_as::<_, (String, i64, i64, String, String)>(
-                "SELECT uid,started,ends,reason,role FROM grants WHERE revoked IS NULL",
+        for (id, uid, started, ends, reason, name) in
+            sqlx::query_as::<_, (i64, String, i64, i64, String, String)>(
+                "SELECT id,uid,started,ends,reason,role FROM grants WHERE revoked IS NULL",
             )
             .fetch_all(&mut *tx)
             .await?
@@ -124,15 +124,11 @@ impl App {
                 }
                 continue;
             };
-            sqlx::query(
-                "UPDATE grants SET revoked=? WHERE role=? AND uid=? AND started=? AND revoked IS NULL",
-            )
-            .bind(cutoff)
-            .bind(&name)
-            .bind(&uid)
-            .bind(started)
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE grants SET revoked=? WHERE id=? AND revoked IS NULL")
+                .bind(cutoff)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(?,?,?,?)")
                 .bind(cutoff)
                 .bind(uid)

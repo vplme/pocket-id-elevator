@@ -171,4 +171,4 @@ Pull requests are squash-merged into one commit whose subject is the PR title an
 | `feat!: …` (any type with `!`) | major; minor while the version is 0.x |
 | `docs:`, `test:`, `ci:`, `build:`, `chore:`, `refactor:`, `style:` | none on its own |
 
-`scripts/release.sh next` prints what the next release would be (needs git-cliff, e.g. `pipx install git-cliff`). To release sooner or force a bump, run the **Release** workflow by hand; pushing a `vX.Y.Z` tag also releases that tag.
+`scripts/release.sh next` prints what the next release would be (needs git-cliff, e.g. `pipx install git-cliff`). To release sooner or force a bump, run the **Release** workflow by hand; pushing a `vX.Y.Z` tag also releases that tag. Before any `vX.Y.Z` tag exists, the first run releases `initial_tag` from `cliff.toml` (v0.1.0, matching `Cargo.toml`).

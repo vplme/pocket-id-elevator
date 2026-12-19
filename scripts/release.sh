@@ -36,29 +36,52 @@ last_tag() {
 
 # git-cliff over the commits since the last release. The explicit range
 # matters: without it git-cliff drops past releases with no conventional
-# commits (all of them from before the PR-title rule) and, with nothing to bump, answers
-# v0.0.1 instead of the last version.
+# commits (all of them from before the PR-title rule) and, with nothing to
+# bump, answers the initial version instead of the last one. Before the first
+# release there is no tag to start from, and git-cliff's answer is the
+# initial_tag in cliff.toml.
 cliff() {
 	local last
 	last=$(last_tag)
-	if [[ -z $last ]]; then
-		echo "no vX.Y.Z tag is reachable from HEAD" >&2
+	git-cliff --config "$(dirname "$0")/../cliff.toml" "$@" ${last:+"$last..HEAD"}
+}
+
+# git-cliff logs to stderr; show it only when it fails.
+bumped() {
+	local out log
+	log=$(mktemp)
+	if ! out=$(cliff --bumped-version "$@" 2>"$log"); then
+		cat "$log" >&2
+		rm -f "$log"
+		echo "git-cliff failed" >&2
 		return 1
 	fi
-	git-cliff --config "$(dirname "$0")/../cliff.toml" "$@" "$last..HEAD"
+	rm -f "$log"
+	echo "$out"
 }
 
 next() {
 	local force=${1:-auto} last tag
 	last=$(last_tag)
 	case $force in
-	auto) tag=$(cliff --bumped-version 2>/dev/null) ;;
-	patch | minor | major) tag=$(cliff --bumped-version --bump "$force" 2>/dev/null) ;;
+	auto) tag=$(bumped) ;;
+	patch | minor | major)
+		if [[ -z $last ]]; then
+			tag=$(bumped) # the first release is the initial version
+		else
+			tag=$(bumped --bump "$force")
+		fi
+		;;
 	*)
 		echo "unknown bump: $force" >&2
 		return 1
 		;;
 	esac
+	if [[ -z $last ]]; then
+		echo "no vX.Y.Z tag yet: first release" >&2
+		echo "$tag"
+		return 0
+	fi
 	# With nothing to bump, git-cliff prints the last version again.
 	if [[ -z $tag || $tag == "$last" ]]; then
 		echo "nothing since $last calls for a release" >&2

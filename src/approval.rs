@@ -120,7 +120,7 @@ pub async fn apply(
             {
                 return Ok(false);
             }
-            let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM requests WHERE role=? AND uid=? AND state IN ('Approved','Pending') UNION ALL SELECT 1 FROM grants WHERE role=? AND uid=? AND revoked IS NULL AND ends>unixepoch())")
+            let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM requests WHERE role=? AND uid=? AND state IN ('Pending','Approved') UNION ALL SELECT 1 FROM grants WHERE role=? AND uid=? AND revoked IS NULL AND ends>unixepoch())")
                 .bind(name).bind(&r.uid).bind(name).bind(&r.uid).fetch_one(&mut *tx).await?;
             if busy {
                 return Ok(false);

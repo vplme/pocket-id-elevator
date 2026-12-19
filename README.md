@@ -55,7 +55,7 @@ This creates a temporary user, exercises passkey sign-in, promotion, End now and
 | DATABASE_URL | Defaults to sqlite://elevator.db?mode=rwc locally |
 | BIND | Defaults to 127.0.0.1:8080 locally |
 
-Run `cargo run --locked` behind a TLS reverse proxy. Alternatively build with `docker build -t pocket-id-elevator .` and run with the six required variables exported.
+Run `cargo run --locked` behind a TLS reverse proxy. Alternatively use a released image, `ghcr.io/vplme/pocket-id-elevator:X.Y.Z` (see [Releases](#releases)), or build with `docker build -t pocket-id-elevator .`, and run with the six required variables exported. `pocket-id-elevator --version` and `elevate --version` print the release version, or the `Cargo.toml` version for local builds.
 
 ```sh
 docker run -d --name elevator --restart unless-stopped \
@@ -157,3 +157,18 @@ Back up SQLite before the first v3 start. The automatic migration assigns older 
 The elevator owns **all membership** of each managed group. On first adoption it refuses nonempty targets. It removes manual additions. Removing a role or changing its target clears the old managed group and revokes its grants at startup. Keep the old group and service permissions available until cleanup succeeds. Missing groups, renamed targets, missing permissions or invalid policy can prevent startup. Check health and access directly after every change.
 
 **Downstream logout is application-specific.** Removing membership changes Pocket ID. An app that caches claims may continue granting access until its next token refresh or sign-in. Use short sessions and verify that each downstream app rechecks membership. The independent admin monitor only checks the Pocket ID admin flag.
+
+## Releases
+
+Releases are cut automatically from `main`, at most once a night (03:17 UTC), when a pull request merged since the last release asks for one. A release runs CI on that commit, pushes the `linux/amd64` image `ghcr.io/vplme/pocket-id-elevator` tagged `X.Y.Z`, `X.Y` and `latest`, and creates a GitHub release with notes grouped into breaking changes, features and fixes, written by [git-cliff](https://git-cliff.org) (`cliff.toml`). The release version is passed into the build as `APP_VERSION` (`build.rs`); `Cargo.toml` is not bumped.
+
+Pull requests are squash-merged into one commit whose subject is the PR title and whose body is the PR description, so the **PR title** decides the version and must follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) (checked in CI). Commits on the branch can say anything; they do not reach `main`. A `BREAKING CHANGE:` line in the PR description also counts as a breaking change.
+
+| PR title | Release |
+| --- | --- |
+| `feat: …`, `feat(scope): …` | minor (0.4.0 → 0.5.0) |
+| `fix: …`, `perf: …`, `revert: …` | patch (0.4.0 → 0.4.1) |
+| `feat!: …` (any type with `!`) | major; minor while the version is 0.x |
+| `docs:`, `test:`, `ci:`, `build:`, `chore:`, `refactor:`, `style:` | none on its own |
+
+`scripts/release.sh next` prints what the next release would be (needs git-cliff, e.g. `pipx install git-cliff`). To release sooner or force a bump, run the **Release** workflow by hand; pushing a `vX.Y.Z` tag also releases that tag.

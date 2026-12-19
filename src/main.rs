@@ -540,7 +540,12 @@ fn required(key: &str) -> Result<String> {
 }
 #[tokio::main]
 async fn main() -> Result<()> {
+    if env::args().nth(1).is_some_and(|a| a == "--version") {
+        println!("pocket-id-elevator {}", env!("APP_VERSION"));
+        return Ok(());
+    }
     tracing_subscriber::fmt().json().init();
+    tracing::info!(version = env!("APP_VERSION"), "starting");
     let policy: Policy = yaml_serde::from_str(&std::fs::read_to_string(
         env::var("POLICY").unwrap_or("policy.yaml".into()),
     )?)?;
@@ -601,6 +606,17 @@ async fn connect_db(url: &str) -> Result<SqlitePool> {
 
 async fn migrate(db: &SqlitePool) -> Result<()> {
     let mut tx = db.begin().await?;
+    // Roll back before returning, not on drop, so the lock is released
+    // before the caller's next query.
+    if let Err(e) = apply_migrations(&mut tx).await {
+        tx.rollback().await?;
+        return Err(e);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn apply_migrations(tx: &mut sqlx::SqliteConnection) -> Result<()> {
     const MIGRATIONS: &[(i64, &str)] = &[
         (
             3,
@@ -630,7 +646,6 @@ async fn migrate(db: &SqlitePool) -> Result<()> {
                 .await?;
         }
     }
-    tx.commit().await?;
     Ok(())
 }
 

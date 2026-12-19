@@ -1,6 +1,7 @@
 FROM rust:1-bookworm AS build
 WORKDIR /app
-COPY Cargo.toml Cargo.lock policy.example.yaml ./
+ARG APP_VERSION=
+COPY Cargo.toml Cargo.lock build.rs policy.example.yaml ./
 COPY src src
 COPY design design
 COPY templates templates

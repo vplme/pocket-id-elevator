@@ -1,0 +1,21 @@
+name: PR title
+
+# PRs are squash-merged: the PR title becomes the commit's subject on main,
+# and that subject decides the next release (scripts/release.sh). Commits on
+# the branch are free-form; they do not reach main.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional:
+    name: Conventional Commits title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: scripts/release.sh check-title "$TITLE"

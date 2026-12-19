@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use std::{env, process::Command};
 
-const HELP: &str = "Usage: elevate [--print-url] [--role NAME] 30m \"reason\"\nSet ELEVATOR_URL to the HTTPS origin of the elevator.";
+const HELP: &str = "Usage: elevate [--print-url] [--role NAME] 30m \"reason\"\n       elevate --version\nSet ELEVATOR_URL to the HTTPS origin of the elevator.";
 fn draft(origin: &str, args: &[String]) -> Result<String> {
     ensure!(
         origin.starts_with("https://")
@@ -49,6 +49,10 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args.first().is_some_and(|s| s == "--help" || s == "-h") {
         println!("{HELP}");
+        return Ok(());
+    }
+    if args.first().is_some_and(|s| s == "--version") {
+        println!("elevate {}", env!("APP_VERSION"));
         return Ok(());
     }
     let print = args.first().is_some_and(|s| s == "--print-url");

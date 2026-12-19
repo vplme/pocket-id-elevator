@@ -31,12 +31,14 @@ pub async fn resets(db: &SqlitePool, policy: &Policy, at: i64) -> Result<()> {
         }
         let applied = now();
         invalidate(&mut tx, uid, "reset", "", applied).await?;
-        sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(?,?,'Passkey reset',?)")
-            .bind(applied)
-            .bind(uid)
-            .bind(&reset.requested)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO audit(at,uid,event,reason,kind) VALUES(?,?,'Passkey reset',?,'reset')",
+        )
+        .bind(applied)
+        .bind(uid)
+        .bind(&reset.requested)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
     }
     Ok(())
@@ -330,7 +332,7 @@ pub async fn finish(State(a): State<Shared>, s: Session, Form(f): Form<Answer>) 
             }
         }
     };
-    sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(unixepoch(),?,?,?)")
+    sqlx::query("INSERT INTO audit(at,uid,event,reason,kind) VALUES(unixepoch(),?,?,?,'passkey')")
         .bind(i.id)
         .bind(event)
         .bind(label)

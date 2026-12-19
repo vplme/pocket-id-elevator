@@ -290,11 +290,13 @@ async fn end_access(db: &SqlitePool, uid: &str, name: &str, panic: bool) -> Resu
         at,
     )
     .await?;
-    sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(?,?,?,?)")
+    sqlx::query("INSERT INTO audit(at,uid,event,reason,kind,role) VALUES(?,?,?,?,?,?)")
         .bind(at)
         .bind(uid)
         .bind(if panic { "Panic" } else { "End now" })
         .bind(if panic { "All roles" } else { name })
+        .bind(if panic { "panic" } else { "end" })
+        .bind((!panic).then_some(name))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -406,7 +408,8 @@ async fn action(
                     )
                         .into_response());
                 }
-                a.audit(&i.id, "Sessions revoked", "Panic").await?;
+                a.audit(&i.id, "sessions", None, "Sessions revoked", "Panic")
+                    .await?;
                 sync?;
                 return Ok(Html(Revoked.render()?).into_response());
             }
@@ -578,6 +581,7 @@ async fn migrate(db: &SqlitePool) -> Result<()> {
         (4, include_str!("v4.sql")),
         (5, include_str!("v5.sql")),
         (6, include_str!("v6.sql")),
+        (7, include_str!("v7.sql")),
     ];
     let version = sqlx::query_scalar::<_, i64>("PRAGMA user_version")
         .fetch_one(&mut *tx)

@@ -64,8 +64,14 @@ async fn replace(a: &App, t: &str, role: &str, g: &Entry, wanted: BTreeSet<Strin
         })
         .collect::<Vec<_>>();
     for (id, event) in &changes {
-        a.audit(id, &format!("{event} requested"), "Reconcile group grants")
-            .await?;
+        a.audit(
+            id,
+            "group",
+            Some(role),
+            &format!("{event} requested"),
+            "Reconcile group grants",
+        )
+        .await?;
     }
     let response = a
         .http
@@ -80,7 +86,8 @@ async fn replace(a: &App, t: &str, role: &str, g: &Entry, wanted: BTreeSet<Strin
         response.status()
     );
     for (id, event) in changes {
-        a.audit(id, &event, "Reconcile group grants").await?;
+        a.audit(id, "group", Some(role), &event, "Reconcile group grants")
+            .await?;
     }
     Ok(())
 }

@@ -129,7 +129,7 @@ impl App {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(?,?,?,?)")
+            sqlx::query("INSERT INTO audit(at,uid,event,reason,kind,role) VALUES(?,?,?,?,?,?)")
                 .bind(cutoff)
                 .bind(uid)
                 .bind(if name == ADMIN {
@@ -138,6 +138,12 @@ impl App {
                     format!("{name} · {event}")
                 })
                 .bind(reason)
+                .bind(if ends <= at {
+                    "expiry"
+                } else {
+                    "policy_revocation"
+                })
+                .bind(&name)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -160,8 +166,14 @@ impl App {
                 "No active eligible grant".into()
             };
             let event = if desired { "Promote" } else { "Demote" };
-            self.audit(&u.id, &format!("{event} requested"), &reason)
-                .await?;
+            self.audit(
+                &u.id,
+                "admin",
+                Some(ADMIN),
+                &format!("{event} requested"),
+                &reason,
+            )
+            .await?;
             let result = self
                 .http
                 .patch(format!("{}/{}", self.users_url(), u.id))
@@ -172,9 +184,11 @@ impl App {
                 .and_then(|r| r.error_for_status());
             if !result.is_ok_and(|r| r.status().is_success()) {
                 failed = true;
-                self.audit(&u.id, "Change failed", &reason).await?;
+                self.audit(&u.id, "admin", Some(ADMIN), "Change failed", &reason)
+                    .await?;
             } else {
-                self.audit(&u.id, event, &reason).await?;
+                self.audit(&u.id, "admin", Some(ADMIN), event, &reason)
+                    .await?;
             }
         }
         groups::sync(self, &t).await?;
@@ -182,13 +196,24 @@ impl App {
         self.last.store(now(), Ordering::Relaxed);
         Ok(())
     }
-    pub async fn audit(&self, id: &str, event: &str, reason: &str) -> Result<()> {
-        sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(unixepoch(),?,?,?)")
-            .bind(id)
-            .bind(event)
-            .bind(reason)
-            .execute(&self.db)
-            .await?;
+    pub async fn audit(
+        &self,
+        id: &str,
+        kind: &str,
+        role: Option<&str>,
+        event: &str,
+        reason: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO audit(at,uid,event,reason,kind,role) VALUES(unixepoch(),?,?,?,?,?)",
+        )
+        .bind(id)
+        .bind(event)
+        .bind(reason)
+        .bind(kind)
+        .bind(role)
+        .execute(&self.db)
+        .await?;
         Ok(())
     }
 }

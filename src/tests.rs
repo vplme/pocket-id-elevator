@@ -557,6 +557,7 @@ async fn approvals_cannot_cross_role_boundaries() -> Result<()> {
     assert!(run("library", vote()).await?);
     assert!(!run(ADMIN, activate()).await?);
     assert!(run("library", activate()).await?);
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM audit WHERE role='library' AND kind IN ('request','request_state','vote','grant')").fetch_one(&db).await?,5);
     assert_eq!(
         sqlx::query_scalar::<_, String>("SELECT role FROM grants")
             .fetch_all(&db)

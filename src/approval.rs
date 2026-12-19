@@ -179,10 +179,10 @@ pub async fn apply(
                     .execute(&mut *tx)
                     .await?;
                 let verdict = if approve { "Approved" } else { "Rejected" };
-                sqlx::query("INSERT INTO audit(at,uid,event,reason) VALUES(unixepoch(),?,?,?)")
+                sqlx::query("INSERT INTO audit(at,uid,event,reason,kind,role) VALUES(unixepoch(),?,?,?,'vote',?)")
                     .bind(actor)
                     .bind(format!("{name} · {verdict} · {ticket}"))
-                    .bind(&reason)
+                    .bind(&reason).bind(name)
                     .execute(&mut *tx)
                     .await?;
                 (

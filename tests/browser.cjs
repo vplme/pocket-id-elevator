@@ -17,9 +17,13 @@ async function login(browser, link) {
   }})
   const click = name => page.getByRole('button', {name, exact: true}).click()
   const verify = async () => {
-    await click('Continue with passkey')
-    await page.waitForURL(url => url.pathname === '/callback', {timeout: 5000})
-    await click('Continue')
+    const [callback] = await Promise.all([
+      page.waitForResponse(r => r.url().startsWith(app + '/callback?')),
+      click('Continue with passkey')
+    ])
+    assert.equal(callback.request().method(), 'GET')
+    assert.equal(callback.status(), 303)
+    await page.waitForURL(url => url.origin === app && url.pathname === '/' && url.searchParams.has('role'))
   }
   const adminStatus = async () =>
     (await page.request.get(issuer + '/api/admin/users')).status()
@@ -38,7 +42,14 @@ async function test(browser) {
   await page.getByText('Request temporary access').waitFor()
   assert.equal(await adminStatus(), 403)
   const cookie = (await page.context().cookies()).find(c => c.name === '__Host-elevator')
-  assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === 'Strict')
+  assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === 'Lax')
+  const invalid = await page.request.get(app + '/callback?state=invalid&code=invalid')
+  assert.equal(invalid.status(), 403)
+  const removed = await page.request.post(app + '/callback')
+  assert.equal(removed.status(), 405)
+  await page.goto(app + '/?role=pocket-id-admin&action=request&minutes=5&reason=test')
+  await page.getByText('Request temporary access').waitFor()
+  assert.equal(await adminStatus(), 403)
   const forged = await page.request.post(app + '/', {
     form: {action: 'panic', csrf: 'invalid'}
   })

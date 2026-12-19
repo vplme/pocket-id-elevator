@@ -180,19 +180,15 @@ impl App {
         Ok(Redirect::to(url.as_str()).into_response())
     }
 }
-#[derive(Deserialize, Template)]
-#[template(path = "callback.html")]
+#[derive(Deserialize)]
 struct Callback {
     state: String,
     code: String,
 }
-async fn callback(Query(c): Query<Callback>) -> Web {
-    Ok(Html(c.render()?).into_response())
-}
 fn fresh(auth: i64, start: i64, current: i64, max: i64) -> bool {
     auth >= start && auth <= current && current - auth <= max && current - start <= 300
 }
-async fn finish(State(a): State<Shared>, s: Session, Form(c): Form<Callback>) -> Web {
+async fn callback(State(a): State<Shared>, s: Session, Query(c): Query<Callback>) -> Web {
     let Some(f) = s.get::<Flow>("flow").await? else {
         return denied();
     };
@@ -599,7 +595,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         .with_name("__Host-elevator")
         .with_secure(true)
         .with_http_only(true)
-        .with_same_site(SameSite::Strict)
+        .with_same_site(SameSite::Lax)
         .with_expiry(Expiry::OnInactivity(time::Duration::minutes(10)));
     let mut web = Router::new()
         .route("/", get(home).post(action))
@@ -626,7 +622,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
                 )
             }),
         )
-        .route("/callback", get(callback).post(finish))
+        .route("/callback", get(callback))
         .route(
             "/style.css",
             get(|| async { ([("content-type", "text/css")], include_str!("style.css")) }),

@@ -73,7 +73,11 @@ Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warning
 
 In staging, sign in, request 15 minutes with a reason, verify a new passkey challenge, and confirm the admin flag from another session. Test End now, restart across expiry, remove eligibility, and test emergency sign-out on a disposable account. Verify other sessions and grants are revoked. Check audit events as a permanent admin. Other accounts see only their own history.
 
-The callback uses a same-site Continue form to retain Strict cookies after cross-site redirects. Sessions are held in memory and disappear on restart. Grant times are UTC. The dashboard shows recorded grants, which may temporarily differ from Pocket ID. Expiry is enforced on the next successful reconciliation. Downtime or API failures extend actual access. Failed emergency session revocation needs manual follow-up. Demotion cannot undo actions taken while elevated or remove credentials created during that window.
+Elevator sets the `__Host-elevator` session cookie with `Secure`, `HttpOnly` and `SameSite=Lax`. This lets the browser send the cookie on Pocket ID's top-level GET redirect to `/callback`, even across sites. After sign-in or step-up, Elevator validates the session-bound OIDC flow and returns directly to the selected role. A callback can complete a pending action only after the state, PKCE, ID token, nonce, authentication freshness and identity checks pass.
+
+External links can open an authenticated dashboard or prefill a draft. They cannot submit a request. Keep dashboard actions on CSRF-protected POST routes and review new GET handlers for unintended changes to access.
+
+Sessions are held in memory and disappear on restart. Grant times are UTC. The dashboard shows recorded grants, which may temporarily differ from Pocket ID. Expiry is enforced on the next successful reconciliation. Downtime or API failures extend actual access. Failed emergency session revocation needs manual follow-up. Demotion cannot undo actions taken while elevated or remove credentials created during that window.
 
 ### Request access from a terminal
 

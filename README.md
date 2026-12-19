@@ -17,7 +17,7 @@ The demo registers two clients in Pocket ID. **Elevator** (`elevator-web`) handl
 
 When upgrading an existing demo, the seed script replaces the original `interactive` and `elevator` registrations and their secrets. It preserves accounts, passkeys and group memberships.
 
-The launcher opens a one-time Pocket ID sign-in in a dedicated Chrome profile. Sign in, register a **demo** passkey, then open [Elevator](https://elevator.localhost:8443) in that same profile. Choose **pocket-id-admin**, enter a reason and verify with Pocket ID. Check the change in [Pocket ID](https://id.localhost:8443), then click **End now** in Elevator.
+The launcher opens a one-time Pocket ID sign-in in a dedicated Chrome profile. Sign in, register a **demo** passkey, then open [Elevator](https://elevator.localhost:8443) in that same profile. Choose **Pocket ID Admin**, enter a reason and verify with Pocket ID. Check the change in [Pocket ID](https://id.localhost:8443), then click **End now** in Elevator.
 
 To try approval, choose **library** and enroll a separate Elevator passkey. Submit a request. Run `demo/open.sh rootuser` in another terminal for the permanent admin's separate Chrome profile. Sign in, register the Pocket ID passkey, open Elevator, choose **library**, enroll a separate Elevator passkey and approve. Return to the daily profile, refresh and activate. The demo manages the `librarians` group. It doesn't include a downstream application.
 

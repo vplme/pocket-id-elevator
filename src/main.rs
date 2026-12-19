@@ -427,6 +427,13 @@ struct Launch;
 #[template(path = "revoked.html")]
 struct Revoked;
 
+fn role_label(name: &str) -> &str {
+    match name {
+        "pocket-id-admin" => "Pocket ID Admin",
+        _ => name,
+    }
+}
+
 #[derive(Template)]
 #[template(path = "home.html")]
 struct Home<'a> {

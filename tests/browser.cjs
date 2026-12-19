@@ -125,7 +125,7 @@ async function v2(browser) {
   await click('End now')
   await page.getByText(/librarians · Not a member/).waitFor()
   assert.equal(await adminStatus(), 200)
-  await page.getByRole('link', {name:'pocket-id-admin'}).click()
+  await page.getByRole('link', {name:'Pocket ID Admin'}).click()
   await click('End now')
   await page.getByText('Request temporary access').waitFor()
   assert.equal(await adminStatus(), 403)

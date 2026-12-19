@@ -69,6 +69,14 @@ For a matching Pocket ID client logo, upload [Elevate PNG](design/icons/elevate-
 
 Use one replica, persistent SQLite storage writable by UID 65532 and consistent backups. Restoring an old database can restore revoked grants. Review grants before restarting. Restrict admin API reachability to trusted systems. Disable callback query logging at the proxy. Rate-limit by source at the proxy in addition to the application-wide limits. Keep port 9090 private on loopback. Monitor /health and /metrics there and independently alert on unexpected long-lived admins.
 
+### SQLite upgrades and backups
+
+Before upgrading, stop Elevator and take a consistent snapshot. For example, from the database directory run `sqlite3 elevator.db ".backup 'elevator-before-upgrade.db'"` with a fresh destination name. Keep the backup outside the live volume and protect it like the database. Allow free space for table copies and the transaction journal.
+
+Startup upgrades unversioned and supported older databases to schema version 8 in one transaction. Invalid legacy records can prevent startup. Check the reported migration and inspect a copy before correcting data. To roll back, stop Elevator and restore the matching pre-upgrade backup into a clean directory. Check `PRAGMA integrity_check` for `ok` and `PRAGMA foreign_key_check` for no rows. Review grants, requests and passkeys against changes since the backup before restarting.
+
+Audit and grant history have no automatic retention limit. Monitor volume usage and define a retention period for your deployment. Keep invalidation and applied reset records when archiving history.
+
 ## Verification and limits
 
 Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. The mock API test binds loopback.

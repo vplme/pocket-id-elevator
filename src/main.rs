@@ -577,6 +577,7 @@ async fn migrate(db: &SqlitePool) -> Result<()> {
         ),
         (4, include_str!("v4.sql")),
         (5, include_str!("v5.sql")),
+        (6, include_str!("v6.sql")),
     ];
     let version = sqlx::query_scalar::<_, i64>("PRAGMA user_version")
         .fetch_one(&mut *tx)

@@ -1,0 +1,40 @@
+# Pocket ID Elevator architecture
+
+Elevator runs as a single Rust process. Axum serves HTML forms rendered with Askama. A Tokio worker applies grants to Pocket ID. Both use the same SQLite database and share a lock that serializes grant changes and reconciliation. Run one replica because the lock is local to the process.
+
+## Sign-in and step-up
+
+Elevator uses two Pocket ID clients. The interactive OIDC client signs users in. The service client uses client credentials to read the directory, change admin rights, manage groups and revoke sessions. Its credentials stay on the server.
+
+The browser holds a `__Host-elevator` session cookie with `Secure`, `HttpOnly` and `SameSite=Lax`. Lax lets the browser send the cookie on Pocket ID’s top-level GET redirect to `/callback`, even across sites. The server keeps sessions and pending authentication flows in memory. Restarting clears them.
+
+The callback checks session-bound state, exchanges the code using PKCE, and validates the signed ID token, nonce and `auth_time`. A pending action also requires the same user who started it. The browser then returns to the selected role. Freshness alone cannot identify the sign-in method, so the interactive client must require passkey re-authentication.
+
+Roles can instead require a separate WebAuthn passkey for requests, votes and activation. Pocket ID still authenticates the dashboard session. First enrollment trusts a fresh sign-in. Later additions and removals require an existing separate passkey. The last key can only be removed by a policy reset.
+
+## From request to grant
+
+1. The dashboard reads the selected role’s policy and current directory membership. External links can open the dashboard or prefill a draft. Dashboard actions require a CSRF-protected POST.
+2. The CLI puts the role, duration and reason in a URL fragment. The launcher clears the fragment before sign-in and keeps the draft in tab session storage. The dashboard accepts drafts for five minutes. The user reviews and submits the form.
+3. After step-up, Elevator checks eligibility and duration. Without approval, the request becomes a grant immediately. If the requester is the only possible approver and quorum is one, step-up alone applies.
+4. Otherwise, each vote covers the stored role, duration and reason. Only distinct eligible reviewers other than the requester count. A rejection closes the request. After quorum, the requester must verify again before the original deadline. The grant clock starts on activation.
+
+SQLite persists requests, votes, grants, audit events, passkey records, applied resets and managed group IDs. Grant times are UTC. On restart, changes to the role configuration or permanent admin list close pending and approved requests. Identical rules preserve them until their deadline.
+
+## Reconciliation and expiry
+
+The worker compares active, eligible grants with Pocket ID at startup, every minute and after grant changes. The dashboard shows both recorded grants and observed access because they can differ between runs.
+
+- **Admin rights.** The worker changes `isAdmin` for users outside the permanent list. It never restores permanent admins. If a listed account is missing, disabled or no longer an admin, reconciliation stops for all roles.
+- **Group roles.** Elevator adopts only empty, dedicated groups and tracks their Pocket ID IDs across restarts. It replaces membership with the current grantees, removing manual additions. Retiring a role or changing its target clears the old group and revokes its grants at startup.
+- **Revocation.** End now affects the selected role. Emergency sign-out ends all of the user’s roles and separately requests session revocation from Pocket ID. Demotion cannot undo actions taken or credentials created while elevated.
+
+Expiry takes effect on the next successful reconciliation. Downtime, failed startup checks or API errors can extend actual access. Downstream apps may retain cached group claims until they refresh tokens or require another sign-in.
+
+## Independent monitoring
+
+The read-only `check-admins` command uses separate credentials and its own database. It records when it first observes each temporary admin and clears that observation when a successful poll no longer finds the user elevated. It logs overdue user IDs and exits unsuccessfully when observed access exceeds the admin role’s maximum. Missing permanent admins and API failures also fail the check.
+
+The monitor cannot see changes between polls. Adjacent grants can trigger an alert, and pre-existing access can take a full maximum duration to detect. It checks only the admin flag. An external scheduler must alert on failures and missed runs.
+
+See the [README](README.md) for deployment, configuration and testing.

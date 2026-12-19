@@ -210,8 +210,8 @@ pub struct Summary {
 }
 
 impl Policy {
-    pub fn summary(&self, users: &[User], show_permanent: bool) -> Summary {
-        let eligible = &self.roles.admin.eligible;
+    pub fn summary(&self, role: &Role, users: &[User], show_permanent: bool) -> Summary {
+        let eligible = &role.eligible;
         let mut warnings = Vec::new();
         let groups = eligible
             .groups

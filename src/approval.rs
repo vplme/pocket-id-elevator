@@ -27,9 +27,9 @@ pub struct Rules<'a> {
     pub quorum: usize,
     pub timeout: i64,
 }
-impl Policy {
+impl policy::Role {
     pub fn rules<'a>(&self, users: &'a [User]) -> Rules<'a> {
-        let Some(a) = &self.roles.admin.approval else {
+        let Some(a) = &self.approval else {
             return Rules {
                 voters: vec![],
                 quorum: 0,
@@ -49,23 +49,26 @@ impl Policy {
             timeout: a.timeout.as_secs() as i64,
         }
     }
+}
+impl Policy {
     pub fn check_directory(&self, users: &[User]) -> Result<()> {
-        let rules = self.rules(users);
-        ensure!(
-            rules.voters.len() >= rules.quorum,
-            "approval quorum unreachable"
-        );
-        for u in users
-            .iter()
-            .filter(|u| self.roles.admin.allows(u) && !self.permanent_admins.contains(&u.id))
-        {
-            if rules.fallback(&u.id) {
-                tracing::warn!(user=%u.id,"sole approver uses step-up only");
-            } else if rules.voters.contains(&u.id.as_str()) {
-                ensure!(
-                    rules.voters.len() > rules.quorum,
-                    "quorum unreachable without requester"
-                );
+        for (name, role) in self.roles.iter() {
+            let rules = role.rules(users);
+            ensure!(
+                rules.voters.len() >= rules.quorum,
+                "approval quorum unreachable"
+            );
+            for u in users.iter().filter(|u| {
+                role.allows(u) && (name != ADMIN || !self.permanent_admins.contains(&u.id))
+            }) {
+                if rules.fallback(&u.id) {
+                    tracing::warn!(user=%u.id,"sole approver uses step-up only");
+                } else if rules.voters.contains(&u.id.as_str()) {
+                    ensure!(
+                        rules.voters.len() > rules.quorum,
+                        "quorum unreachable without requester"
+                    );
+                }
             }
         }
         Ok(())
@@ -87,21 +90,26 @@ pub async fn expire(db: &SqlitePool) -> Result<()> {
 pub async fn apply(
     db: &SqlitePool,
     policy: &Policy,
+    name: &str,
     users: &[User],
     intent: Intent,
     started: i64,
 ) -> Result<bool> {
     expire(db).await?;
-    let role = &policy.roles.admin;
-    let rules = policy.rules(users);
+    let Some(role) = policy.roles.get(name) else {
+        return Ok(false);
+    };
+    let rules = role.rules(users);
     let mut tx = db.begin().await?;
     let actor = intent.uid();
     if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM audit WHERE uid=? AND event IN ('Panic','End now','Passkey reset') AND at>=?)")
         .bind(actor).bind(started).fetch_one(&mut *tx).await? {return Ok(false)}
     let eligible = |id: &str| {
-        users
-            .iter()
-            .any(|u| u.id == id && role.allows(u) && !policy.permanent_admins.contains(&u.id))
+        users.iter().any(|u| {
+            u.id == id
+                && role.allows(u)
+                && (name != ADMIN || !policy.permanent_admins.contains(&u.id))
+        })
     };
     let grant_request = match intent {
         Intent::Request(r) => {
@@ -112,8 +120,8 @@ pub async fn apply(
             {
                 return Ok(false);
             }
-            let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM requests WHERE uid=? AND state IN ('Approved','Pending') UNION ALL SELECT 1 FROM grants WHERE uid=? AND revoked IS NULL AND ends>unixepoch())")
-                .bind(&r.uid).bind(&r.uid).fetch_one(&mut *tx).await?;
+            let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM requests WHERE role=? AND uid=? AND state IN ('Approved','Pending') UNION ALL SELECT 1 FROM grants WHERE role=? AND uid=? AND revoked IS NULL AND ends>unixepoch())")
+                .bind(name).bind(&r.uid).bind(name).bind(&r.uid).fetch_one(&mut *tx).await?;
             if busy {
                 return Ok(false);
             }
@@ -123,8 +131,8 @@ pub async fn apply(
                 if rules.voters.iter().filter(|id| **id != r.uid).count() < rules.quorum {
                     return Ok(false);
                 }
-                sqlx::query("INSERT INTO requests(id,uid,minutes,reason,deadline,state) VALUES(?,?,?,?,unixepoch()+?,'Pending')")
-                    .bind(random())
+                sqlx::query("INSERT INTO requests(role,id,uid,minutes,reason,deadline,state) VALUES(?,?,?,?,?,unixepoch()+?,'Pending')")
+                    .bind(name).bind(random())
                     .bind(r.uid)
                     .bind(r.minutes as i64)
                     .bind(r.reason)
@@ -136,8 +144,8 @@ pub async fn apply(
         }
         Intent::Vote { ref ticket, .. } | Intent::Activate { ref ticket, .. } => {
             let Some((owner,minutes,reason,state))=sqlx::query_as::<_,(String,i64,String,String)>(
-                "SELECT uid,minutes,reason,state FROM requests WHERE id=? AND deadline>unixepoch() AND state IN ('Pending','Approved')")
-                .bind(ticket).fetch_optional(&mut *tx).await? else{return Ok(false)};
+                "SELECT uid,minutes,reason,state FROM requests WHERE role=? AND id=? AND deadline>unixepoch() AND state IN ('Pending','Approved')")
+                .bind(name).bind(ticket).fetch_optional(&mut *tx).await? else{return Ok(false)};
             if !eligible(&owner)
                 || rules.quorum == 0
                 || !role.minutes().any(|m| m as i64 == minutes)
@@ -164,7 +172,7 @@ pub async fn apply(
                 let verdict = if approve { "Approved" } else { "Rejected" };
                 sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,?,?)")
                     .bind(actor)
-                    .bind(format!("{verdict} · {ticket}"))
+                    .bind(format!("{name} · {verdict} · {ticket}"))
                     .bind(&reason)
                     .execute(&mut *tx)
                     .await?;
@@ -202,7 +210,7 @@ pub async fn apply(
         }
     };
     if let Some(r) = grant_request
-        && !grant(&mut tx, &r, started).await?
+        && !grant(&mut tx, name, &r, started).await?
     {
         return Ok(false);
     }
@@ -223,14 +231,15 @@ pub struct Ticket {
 }
 pub async fn tickets(
     db: &SqlitePool,
+    role_name: &str,
     rules: &Rules<'_>,
     users: &[User],
     actor: &str,
 ) -> Result<Vec<Ticket>> {
     let mut list = vec![];
     for (id,uid,minutes,reason,deadline,state) in sqlx::query_as::<_,(String,String,i64,String,String,String)>(
-        "SELECT id,uid,minutes,reason,datetime(deadline,'unixepoch'),state FROM requests WHERE state IN ('Pending','Approved') AND deadline>unixepoch()")
-        .fetch_all(db).await?{
+        "SELECT id,uid,minutes,reason,datetime(deadline,'unixepoch'),state FROM requests WHERE role=? AND state IN ('Pending','Approved') AND deadline>unixepoch()")
+        .bind(role_name).fetch_all(db).await?{
         let mine=uid==actor;
         if !mine&&!rules.can_vote(actor,&uid){continue}
         let votes=sqlx::query_scalar::<_,String>("SELECT voter FROM votes WHERE request=?").bind(&id).fetch_all(db).await?;

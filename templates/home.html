@@ -3,8 +3,13 @@
 <title>Admin access · Pocket ID</title><link rel="stylesheet" href="/style.css">
 <main>
 <header><small>POCKET ID / ELEVATOR</small><form method="post"><input type="hidden" name="csrf" value="{{csrf}}">{{name}} <button class="quiet" name="action" value="logout">Sign out</button></form></header>
-<h1>Admin access</h1>
-<p>Pocket ID currently reports <strong>{% if admin %}administrator{% else %}standard user{% endif %}</strong> access.</p>
+{% if roles.len()>1 %}<nav aria-label="Roles">{% for name in roles %}<a href="/?role={{name}}" {% if *name==selected %}aria-current="page"{% endif %}>{{name}}</a>{% endfor %}</nav>{% endif %}
+{% if !group.is_empty() %}
+<h1>{{selected}}</h1>
+<p>Pocket ID group <strong>{{group}}</strong> · {% if member %}Member{% else %}Not a member{% endif %}</p>
+<p>Downstream apps may retain access until they refresh group membership.</p>
+{% else %}<h1>Admin access</h1>
+<p>Pocket ID currently reports <strong>{% if admin %}administrator{% else %}standard user{% endif %}</strong> access.</p>{% endif %}
 {% if !healthy %}<p role="alert">Admin changes are unconfirmed. Verify access directly in Pocket ID.</p>{% endif %}
 <section>
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}">
@@ -16,9 +21,9 @@
 <h2>Request temporary access</h2>
 {% if fallback %}<p>You are the only approver. Step-up alone applies.</p>{% else if quorum>0 %}<p>Requires {{quorum}} approval(s). Return here to activate after approval.</p>{% endif %}
 <label>Duration<select name="minutes">{% for m in minutes %}<option value="{{m}}" {% if *m==default %}selected{% endif %}>{{m}} minutes</option>{% endfor %}</select></label>
-<label>Reason<input name="reason" placeholder="What needs admin access?" required maxlength="500"></label>
+<label>Reason<input name="reason" placeholder="Why is access needed?" required maxlength="500"></label>
 <button name="action" value="request">{% if separate %}Verify with separate passkey{% else %}Verify with Pocket ID →{% endif %}</button>
-{% else %}This account cannot request temporary admin access.{% endif %}
+{% else %}This account cannot request temporary access.{% endif %}
 </form></section>
 {% if separate %}
 <details {% if keys.is_empty() %}open{% endif %}><summary>Separate passkeys</summary>
@@ -34,7 +39,7 @@
 {% if !tickets.is_empty() %}
 <section><h2>Approvals</h2>
 {% for t in tickets %}
-<article><b>{{t.name}} · Pocket ID admin · {{t.minutes}} min</b>
+<article><b>{{t.name}} · {{selected}} · {{t.minutes}} min</b>
 <p>{{t.reason}}</p><p>{{t.state}} · {{t.count}} of {{quorum}} approvals · Until {{t.deadline}} UTC</p>
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="ticket" value="{{t.id}}">
 {% if t.vote %}<button name="action" value="approve">Approve</button> <button class="danger" name="action" value="reject">Reject</button>
@@ -58,6 +63,6 @@
 <details open><summary>My grants</summary>
 {% for (start,end,reason,status) in grants %}<article><b>{{status}}</b> · {{reason}}<br>{{start}} → {{end}} UTC</article>{% else %}No grants yet.{% endfor %}</details>
 <details><summary>Audit log</summary>{% for (at,id,event,reason) in events %}<article><b>{{event}}</b> · {{reason}}<br>{{at}} UTC · {{id}}</article>{% else %}No events yet.{% endfor %}</details>
-<details><summary>Emergency sign-out</summary><p>End your grant and revoke all your Pocket ID sessions and application grants.</p>
+<details><summary>Emergency sign-out</summary><p>End grants across all roles and revoke all your Pocket ID sessions and application grants.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><button class="danger" name="action" value="panic">Sign out everywhere</button></form></details>
 </main></html>

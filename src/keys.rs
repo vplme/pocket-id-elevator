@@ -25,9 +25,9 @@ pub async fn resets(db: &SqlitePool, policy: &Policy, at: i64) -> Result<()> {
             .bind(uid)
             .execute(&mut *tx)
             .await?;
-        if policy.roles.admin.separate() {
-            sqlx::query("UPDATE grants SET revoked=unixepoch() WHERE uid=? AND revoked IS NULL AND ends>unixepoch()").bind(uid).execute(&mut *tx).await?;
-            sqlx::query("UPDATE requests SET state='Cancelled' WHERE state IN ('Pending','Approved') AND (uid=? OR id IN (SELECT request FROM votes WHERE voter=?))").bind(uid).bind(uid).execute(&mut *tx).await?;
+        for (name, _) in policy.roles.iter().filter(|(_, r)| r.separate()) {
+            sqlx::query("UPDATE grants SET revoked=unixepoch() WHERE role=? AND uid=? AND revoked IS NULL AND ends>unixepoch()").bind(name).bind(uid).execute(&mut *tx).await?;
+            sqlx::query("UPDATE requests SET state='Cancelled' WHERE role=? AND state IN ('Pending','Approved') AND (uid=? OR id IN (SELECT request FROM votes WHERE voter=?))").bind(name).bind(uid).bind(uid).execute(&mut *tx).await?;
         }
         sqlx::query("INSERT INTO audit VALUES(unixepoch(),?,'Passkey reset',?)")
             .bind(uid)
@@ -52,6 +52,7 @@ enum Step {
 }
 #[derive(Serialize, Deserialize)]
 struct Ceremony {
+    role: String,
     uid: String,
     started: i64,
     nonce: String,
@@ -100,10 +101,13 @@ async fn prompt(
     s: &Session,
     i: &Identity,
     keys: &Keys,
-    purpose: Purpose,
-    register: bool,
+    name: &str,
+    (purpose, register): (Purpose, bool),
     started: i64,
 ) -> Web {
+    let Some(role) = a.policy.roles.get(name) else {
+        return denied();
+    };
     let web = rp(a)?;
     let (options, step) = if register {
         let Purpose::Add(hardware) = purpose else {
@@ -138,12 +142,13 @@ async fn prompt(
         .await?;
     sqlx::query("INSERT INTO challenges VALUES(?,?)")
         .bind(&nonce)
-        .bind(started + a.policy.roles.admin.step_up.max_age.as_secs() as i64)
+        .bind(started + role.step_up.max_age.as_secs() as i64)
         .execute(&a.db)
         .await?;
     s.insert(
         "ceremony",
         Ceremony {
+            role: name.into(),
             uid: i.id.clone(),
             started,
             nonce,
@@ -165,13 +170,17 @@ async fn prompt(
 
 pub async fn begin(
     a: &App,
+    name: &str,
     s: &Session,
     i: &Identity,
     intent: Option<Intent>,
     remove: Option<String>,
     hardware: bool,
 ) -> Web {
-    if !a.policy.roles.admin.separate() || a.limited(false) {
+    let Some(role) = a.policy.roles.get(name) else {
+        return denied();
+    };
+    if !role.separate() || a.limited(false) {
         return denied();
     }
     let keys = load(&a.db, &i.id).await?;
@@ -185,14 +194,12 @@ pub async fn begin(
     let first = keys.is_empty() && matches!(purpose, Purpose::Add(_));
     if first {
         let users = a.users(&a.token().await?).await?;
-        if !users
-            .iter()
-            .any(|u| u.id == i.id && a.policy.roles.admin.allows(u))
-            && !a.policy.rules(&users).voters.contains(&i.id.as_str())
+        if !users.iter().any(|u| u.id == i.id && role.allows(u))
+            && !role.rules(&users).voters.contains(&i.id.as_str())
         {
             return denied();
         }
-        if now() - i.issued >= a.policy.roles.admin.step_up.max_age.as_secs() as i64 {
+        if now() - i.issued >= role.step_up.max_age.as_secs() as i64 {
             return Ok((
                 StatusCode::FORBIDDEN,
                 "Sign out and sign in again before enrolling your first passkey.",
@@ -205,8 +212,8 @@ pub async fn begin(
         s,
         i,
         &keys,
-        purpose,
-        first,
+        name,
+        (purpose, first),
         if first { i.issued } else { now() },
     )
     .await
@@ -220,6 +227,9 @@ pub async fn finish(State(a): State<Shared>, s: Session, Form(f): Form<Answer>) 
         return denied();
     }
     let Some(c) = s.remove::<Ceremony>("ceremony").await? else {
+        return denied();
+    };
+    let Some(role) = a.policy.roles.get(&c.role) else {
         return denied();
     };
     let guard = a.lock.lock().await;
@@ -298,21 +308,21 @@ pub async fn finish(State(a): State<Shared>, s: Session, Form(f): Form<Answer>) 
                 }
                 Purpose::Add(_) => {
                     tx.commit().await?;
-                    return prompt(&a, &s, &i, &keys, purpose, true, c.started).await;
+                    return prompt(&a, &s, &i, &keys, &c.role, (purpose, true), c.started).await;
                 }
                 Purpose::Confirm(intent) => {
                     tx.commit().await?;
                     let users = a.users(&a.token().await?).await?;
                     if intent.uid() != i.id
-                        || now() - c.started
-                            >= a.policy.roles.admin.step_up.max_age.as_secs() as i64
-                        || !approval::apply(&a.db, &a.policy, &users, intent, c.started).await?
+                        || now() - c.started >= role.step_up.max_age.as_secs() as i64
+                        || !approval::apply(&a.db, &a.policy, &c.role, &users, intent, c.started)
+                            .await?
                     {
                         return denied();
                     }
                     drop(guard);
                     a.reconcile().await?;
-                    return Ok(Redirect::to("/").into_response());
+                    return back(&c.role);
                 }
             }
         }
@@ -324,5 +334,5 @@ pub async fn finish(State(a): State<Shared>, s: Session, Form(f): Form<Answer>) 
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Redirect::to("/").into_response())
+    back(&c.role)
 }

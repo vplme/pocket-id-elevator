@@ -68,8 +68,8 @@ async fn lifecycle() -> Result<()> {
         minutes: 15,
         reason: "maintenance".into(),
     };
-    assert!(grant(&mut *a.db.acquire().await?, &r, now()).await?);
-    assert!(!grant(&mut *a.db.acquire().await?, &r, now()).await?);
+    assert!(grant(&mut *a.db.acquire().await?, ADMIN, &r, now()).await?);
+    assert!(!grant(&mut *a.db.acquire().await?, ADMIN, &r, now()).await?);
     sqlx::query(
         "INSERT INTO grants(uid,started,ends,reason,revoked) VALUES('expired',0,1,'test',NULL)",
     )
@@ -138,7 +138,7 @@ async fn pocket_id_live() -> Result<()> {
         Ok::<_, anyhow::Error>(users.into_iter().find(|u| u.id == uid).unwrap().is_admin)
     }
     assert!(!read(&a, &token, &r.uid).await?);
-    assert!(grant(&mut *a.db.acquire().await?, &r, now()).await?);
+    assert!(grant(&mut *a.db.acquire().await?, ADMIN, &r, now()).await?);
     a.reconcile().await?;
     assert!(read(&a, &token, &r.uid).await?);
     monitor::check(&a.policy, &a.issuer).await?;
@@ -207,6 +207,11 @@ async fn browser_fixture() -> Result<()> {
         config = config.replace("pocket-id-passkey", "separate-passkey");
         config.push_str(&format!("    approval:\n      approvers: {{users: [{}]}}\n      quorum: 1\n      timeout: 15m\n",required("TEST_ROOT")?));
     }
+    config.push_str(
+        &GROUP_ROLE
+            .replace("readers", "elevate-pocket-id-admin")
+            .replace("pocket-id-passkey", "separate-passkey"),
+    );
     let mut policy: Policy = yaml_serde::from_str(&config)?;
     policy.permanent_admins = vec![required("TEST_ROOT")?];
     policy.validate()?;
@@ -222,7 +227,7 @@ async fn browser_fixture() -> Result<()> {
 fn policy_reports_unresolved_references() -> Result<()> {
     let mut policy: Policy = yaml_serde::from_str(CONFIG)?;
     policy.roles.admin.eligible.users.push(random());
-    let summary = policy.summary(&[], false);
+    let summary = policy.summary(&policy.roles.admin, &[], false);
     assert_eq!(summary.warnings.len(), 2);
     assert!(summary.permanent.is_empty());
     assert_eq!(summary.groups, ["elevate-pocket-id-admin"]);
@@ -257,7 +262,7 @@ async fn approval_lifecycle() -> Result<()> {
             minutes: 30,
         })
     };
-    let run = |intent| approval::apply(&db, &p, &users, intent, now());
+    let run = |intent| approval::apply(&db, &p, ADMIN, &users, intent, now());
     for end in ["Rejected", "Timed out", "Activated"] {
         assert!(run(submit()).await?);
         assert!(!run(submit()).await?);
@@ -311,7 +316,7 @@ async fn approval_lifecycle() -> Result<()> {
     let a = p.roles.admin.approval.as_mut().unwrap();
     a.approvers.users.truncate(1);
     a.quorum = 1;
-    assert!(p.rules(&users).fallback(owner));
+    assert!(p.roles.admin.rules(&users).fallback(owner));
     Ok(())
 }
 

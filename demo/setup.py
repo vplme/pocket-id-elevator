@@ -94,6 +94,12 @@ def retire_legacy_client(client_id, callback):
     secret.unlink()
 
 
+def ensure_launch_url():
+    web = api("clients/" + WEB)
+    if not web.get("launchURL") and web["callbackURLs"] == [APP + "/callback"]:
+        request("clients/" + WEB, {**web, "launchURL": APP}, "PUT")
+
+
 def client_logo(name):
     if api(f"clients/{name}")["hasLogo"]:
         return
@@ -142,6 +148,7 @@ def seed():
         retire_legacy_client("interactive", APP + "/callback")
         retire_legacy_client("elevator", APP + "/unused")
         save(CONFIG / "clients-ready", "1")
+    ensure_launch_url()
     for name in (WEB, SERVICE):
         client_logo(name)
     root = (CONFIG / "root-id").read_text()

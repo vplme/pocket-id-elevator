@@ -13,7 +13,7 @@ docker compose up -d --build --wait
 demo/open.sh daily
 ```
 
-The demo registers two clients in Pocket ID. **Elevator** (`elevator-web`) handles browser sign-in. **Elevator Service** (`elevator-service`) uses the OAuth 2.0 client credentials grant to call the Pocket ID API. Only the service client receives admin API permissions.
+The demo registers two clients in Pocket ID. **Elevator** (`elevator-web`) handles browser sign-in and links to [Elevator](https://elevator.localhost:8443) from Pocket ID. **Elevator Service** (`elevator-service`) uses the OAuth 2.0 client credentials grant to call the Pocket ID API. Only the service client receives admin API permissions.
 
 When upgrading an existing demo, the seed script replaces the original `interactive` and `elevator` registrations and their secrets. It preserves accounts, passkeys and group memberships.
 
@@ -45,7 +45,7 @@ This creates a temporary user, exercises passkey sign-in, promotion, End now and
 ## Setup for an existing Pocket ID instance
 
 1. Keep a working break-glass admin on a hardware key. Copy [policy.example.yaml](policy.example.yaml) to `policy.yaml`. List **all** permanent admins by canonical user UUID. Eligibility is the union of user IDs and Pocket ID group names. Choose a default of 15, 30 or 60 minutes within the maximum. Set a whole-second freshness limit of 1–300 seconds. Protect policy changes with review and restart after changes.
-2. Create a confidential OIDC client with authorization code flow, PKCE, **Requires re-authentication** and the exact callback `https://elevator.example.org/callback`. Require passkey authentication in Pocket ID. Ensure OIDC subjects equal Pocket ID user IDs. Keep clocks synchronized.
+2. Create a confidential OIDC client with authorization code flow, PKCE, **Requires re-authentication** and the exact callback `https://elevator.example.org/callback`. Set **Launch URL** to `https://elevator.example.org` so users can open Elevator from Pocket ID. Require passkey authentication in Pocket ID. Ensure OIDC subjects equal Pocket ID user IDs. Keep clocks synchronized.
 3. Create a separate OAuth 2.0 client. Under **APIs → Pocket ID**, grant it access **As itself** using client credentials. Pocket ID v3.2.0 requires Users Read (`users:read`), Users Write (`users:write`) and Admin access (`admin-access:write`). Verify user listing including groups, admin PATCH and DELETE of user sessions in staging. Check any 403 required scopes before adding permissions. Treat the service credential as full administrative access. See the [Pocket ID API guide](https://pocket-id.org/docs/api) and [endpoint reference](https://pocket-id.org/docs/api/endpoints).
 4. Inject the following environment variables from deployment configuration and a secret manager. Keep secrets outside git and the image.
 

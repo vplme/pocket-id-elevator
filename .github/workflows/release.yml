@@ -1,0 +1,143 @@
+name: Release
+
+# Every night, release the default branch if a PR merged since the last
+# release asks for one: its title (the squash commit's subject) decides the
+# bump, through git-cliff (cliff.toml, scripts/release.sh). Can also be
+# started by hand, with the bump forced, and pushing a vX.Y.Z tag still
+# releases that tag.
+on:
+  schedule:
+    - cron: "17 3 * * *" # 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "auto reads the PR titles merged since the last release"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GIT_CLIFF_VERSION: "2.14.2" # not bumped by Dependabot; update by hand
+  RELEASE_BRANCH: main
+  IMAGE: ghcr.io/vplme/pocket-id-elevator
+
+jobs:
+  plan:
+    name: Next version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+      version: ${{ steps.next.outputs.version }}
+      minor: ${{ steps.next.outputs.minor }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: pipx install "git-cliff==$GIT_CLIFF_VERSION"
+      - id: next
+        env:
+          BUMP: ${{ inputs.bump || 'auto' }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+          elif [ "$GITHUB_REF" != "refs/heads/$RELEASE_BRANCH" ]; then
+            echo "::error::releases are cut from $RELEASE_BRANCH only, not $GITHUB_REF"
+            exit 1
+          else
+            tag="$(scripts/release.sh next "$BUMP")"
+          fi
+          if [ -z "$tag" ]; then
+            echo "Nothing to release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          version="${tag#v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=$(echo "$version" | cut -d. -f1,2)" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag from $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+
+  # The repo's own CI, on the commit about to be released. Its workflow needs
+  # `workflow_call:` among its triggers.
+  checks:
+    name: Checks
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Build and GitHub release
+    needs: [plan, checks]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: pipx install "git-cliff==$GIT_CLIFF_VERSION"
+
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # type=semver would read the git ref, which is a branch on a scheduled
+      # run, so the tags come from the plan job.
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ needs.plan.outputs.version }}
+            type=raw,value=${{ needs.plan.outputs.minor }}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          build-args: APP_VERSION=${{ needs.plan.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # The release attaches no files; the image is the artifact.
+      - run: mkdir -p dist
+
+      # Creating the release creates the tag (on this commit) last, so a failed
+      # build leaves no tag behind and the next run tries the same version.
+      # A tag made with GITHUB_TOKEN does not start this workflow again.
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(dist/*)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; fi
+            exit 0
+          fi
+          # git-cliff's notes list the PRs by type. A release with no
+          # conventional PR titles in it (a forced bump, a hand-pushed tag)
+          # gets GitHub's generated list of merged PRs instead.
+          if [ "$GITHUB_REF_TYPE" != tag ] && scripts/release.sh notes "$TAG" > notes.md \
+            && grep -q '^### ' notes.md; then
+            notes=(--notes-file notes.md)
+          else
+            notes=(--generate-notes)
+          fi
+          gh release create "$TAG" "${files[@]}" --target "$GITHUB_SHA" --title "$TAG" "${notes[@]}"

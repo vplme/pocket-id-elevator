@@ -1,14 +1,20 @@
 """Provision only the isolated Docker Compose demo."""
 import json
 import os
-from pathlib import Path
 import secrets
 import ssl
 import sys
 import time
+from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit, parse_qs
-from urllib.request import build_opener, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import (
+    HTTPRedirectHandler,
+    HTTPSHandler,
+    ProxyHandler,
+    Request,
+    build_opener,
+)
 
 ID = "https://id.localhost:8443"
 APP = "https://elevator.localhost:8443"
@@ -33,7 +39,7 @@ def init():
             save(BOOT / name, secrets.token_hex(32))
 
 
-def api(path, body=None, method=None):
+def request(path, body=None, method=None):
     req = Request("http://pocket-id:1411/api/admin/" + path,
                   data=json.dumps(body).encode() if body is not None else None,
                   headers={"X-API-KEY": (BOOT / "api").read_text(),
@@ -42,45 +48,58 @@ def api(path, body=None, method=None):
         return None if response.status == 204 else json.load(response)
 
 
+def api(path, body=None):
+    result = request(path, body)
+    if not isinstance(result, dict):
+        raise TypeError(f"Expected a JSON object from {path}")
+    return result
+
+
 def client(name, callback):
     try:
-        api("clients/" + name)
+        request("clients/" + name)
     except HTTPError as err:
         if err.code != 404:
             raise
-        api("clients", dict(id=name, name=name.title(), pkceEnabled=True,
-                            requiresReauthentication=True, skipConsent=True,
-                            callbackURLs=[callback]))
+        request("clients", {
+            "id": name, "name": name.title(), "pkceEnabled": True,
+            "requiresReauthentication": True, "skipConsent": True,
+            "callbackURLs": [callback],
+        })
     if not (CONFIG / name).exists():
         save(CONFIG / name, api(f"clients/{name}/secrets", {})["secret"])
 
 
 def seed():
-    for attempt in range(60):
+    retries = 59
+    while True:
         try:
             users = {u["username"]: u for u in api("users")["data"] or []}
             break
         except (URLError, ConnectionError):
-            if attempt == 59:
+            if not retries:
                 raise
+            retries -= 1
             time.sleep(1)
     if not (CONFIG / "root-id").exists():
         for name in ("rootuser", "daily"):
             if name not in users:
-                users[name] = api("users", dict(username=name, firstName="Demo",
-                    lastName=name.title(), email=name+"@example.org", isAdmin=name == "rootuser"))
+                users[name] = api("users", {
+                    "username": name, "firstName": "Demo", "lastName": name.title(),
+                    "email": name + "@example.org", "isAdmin": name == "rootuser",
+                })
         groups = {g["name"]: g["id"] for g in api("user-groups")["data"] or []}
         for name, label in [("librarians", "Librarians"), ("elevate-pocket-id-admin", "Elevate")]:
             if name not in groups:
-                groups[name] = api("user-groups", dict(name=name, friendlyName=label))["id"]
-        api(f"users/{users['daily']['id']}/user-groups",
-            {"userGroupIds": [groups["elevate-pocket-id-admin"]]}, "PUT")
+                groups[name] = api("user-groups", {"name": name, "friendlyName": label})["id"]
+        request(f"users/{users['daily']['id']}/user-groups",
+                {"userGroupIds": [groups["elevate-pocket-id-admin"]]}, "PUT")
         client("interactive", APP + "/callback")
         client("elevator", APP + "/unused")
         ids = [p["id"] for p in api(RESOURCE)["permissions"] if p["key"] in SCOPES]
         if len(ids) != len(SCOPES):
             raise RuntimeError("Pocket ID permissions unavailable")
-        api(RESOURCE+"/clients/elevator", dict(clientAccess=True, clientPermissionIds=ids), "PUT")
+        request(RESOURCE + "/clients/elevator", {"clientAccess": True, "clientPermissionIds": ids}, "PUT")
         save(CONFIG / "root-id", users["rootuser"]["id"])
     root = (CONFIG / "root-id").read_text()
     if not api("users/" + root)["isAdmin"]:
@@ -90,7 +109,7 @@ def seed():
 
 
 class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
@@ -121,12 +140,14 @@ def smoke():
 def create_test():
     name = "browser" + secrets.token_hex(6)
     group = next(g for g in api("user-groups")["data"] if g["name"] == "elevate-pocket-id-admin")
-    user = api("users", dict(username=name, firstName="Test", lastName="Browser",
-                             email=name+"@example.org", isAdmin=False))
+    user = api("users", {
+        "username": name, "firstName": "Test", "lastName": "Browser",
+        "email": name + "@example.org", "isAdmin": False,
+    })
     try:
-        api(f"users/{user['id']}/user-groups", {"userGroupIds": [group["id"]]}, "PUT")
+        request(f"users/{user['id']}/user-groups", {"userGroupIds": [group["id"]]}, "PUT")
     except Exception:
-        api("users/" + user["id"], method="DELETE")
+        request("users/" + user["id"], method="DELETE")
         raise
     print(json.dumps({"username": name, "id": user["id"]}))
 
@@ -138,7 +159,7 @@ def delete_test():
     path = "users/" + str(UUID(uid))
     if not re.fullmatch("browser[0-9a-f]{12}", name) or api(path)["username"] != name:
         raise RuntimeError("Not the expected browser test account")
-    api(path, method="DELETE")
+    request(path, method="DELETE")
 
 
 if __name__ == "__main__":

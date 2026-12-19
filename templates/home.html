@@ -1,16 +1,20 @@
 {% include "head.html" %}
 <title>Admin access · Pocket ID</title>
-<main>
-<header>{% include "brand.html" %}<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">{{name}} <button class="quiet" name="action" value="logout">Sign out</button></form></header>
+
+<header><div>{% include "brand.html" %}<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">{{name}} <button class="quiet" name="action" value="logout">Sign out</button></form></div></header>
+<main class="dashboard">
 {% if roles.len()>1 %}<nav aria-label="Roles">{% for name in roles %}<a href="/?role={{name}}" {% if *name==selected %}aria-current="page"{% endif %}>{{name}}</a>{% endfor %}</nav>{% endif %}
-{% if !group.is_empty() %}
-<h1>{{selected}}</h1>
-<p>Pocket ID group <strong>{{group}}</strong> · {% if member %}Member{% else %}Not a member{% endif %}</p>
-<p>Downstream apps may retain access until they refresh group membership.</p>
-{% else %}<h1>Admin access</h1>
-<p>Pocket ID currently reports <strong>{% if admin %}administrator{% else %}standard user{% endif %}</strong> access.</p>{% endif %}
+<div class="hero">
+{% include "landscape.html" %}
+<div class="identity">
+<h1>{% if group.is_empty() %}Admin access{% else %}{{selected}}{% endif %}</h1>
+{% if group.is_empty() %}Current access <strong>{% if admin %}administrator{% else %}standard user{% endif %}</strong>
+{% else %}Pocket ID group <strong>{{group}} · {% if member %}Member{% else %}Not a member{% endif %}</strong>{% endif %}
+</div></div>
+{% if !group.is_empty() %}<p>Downstream apps may retain access until they refresh group membership.</p>{% endif %}
 {% if !healthy %}<p role="alert">Admin changes are unconfirmed. Verify access directly in Pocket ID.</p>{% endif %}
 <p id="draft" hidden></p>
+<div class="columns"><div>
 <section>
 <form method="post" {% if active.is_empty() && !waiting && allowed && (!separate || !keys.is_empty()) %}id="request" data-role="{{selected}}"{% endif %}><input type="hidden" name="csrf" value="{{csrf}}">
 {% if !active.is_empty() %}
@@ -18,15 +22,15 @@
 {% else if waiting %}<h2>Request submitted</h2><button name="action" value="end">Cancel request</button>
 {% else if separate && keys.is_empty() %}<p>Register a separate passkey below before requesting access or reviewing requests.</p>
 {% else if allowed %}
-<h2>Request temporary access</h2>
+<h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z M12 8v8m-4-4h8"/></svg>Request temporary access</h2>
 {% if fallback %}<p>You are the only approver. Step-up alone applies.</p>{% else if quorum>0 %}<p>Requires {{quorum}} approval(s). Return here to activate after approval.</p>{% endif %}
 <label>Duration<select name="minutes">{% for m in minutes %}<option value="{{m}}" {% if *m==default %}selected{% endif %}>{{m}} minutes</option>{% endfor %}</select></label>
-<label>Reason<input name="reason" placeholder="Why is access needed?" required maxlength="500"></label>
+<label>Reason<textarea rows="3" name="reason" placeholder="Why is access needed?" required maxlength="500"></textarea></label>
 <button name="action" value="request">{% if separate %}Verify with separate passkey{% else %}Verify with Pocket ID →{% endif %}</button>
 {% else %}This account cannot request temporary access.{% endif %}
 </form></section>
 {% if separate %}
-<details {% if keys.is_empty() %}open{% endif %}><summary>Separate passkeys</summary>
+<details {% if keys.is_empty() %}open{% endif %}><summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 13a6 6 0 1 0-3-3L2 19v3h5v-3h3v-2Z"/></svg>Separate passkeys</summary>
 <p>Enroll your first passkey just after signing in. Additional keys and removals require an existing passkey. Only a policy reset can remove the last one.</p>
 {% for (id,label) in keys %}
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="ticket" value="{{id}}">
@@ -47,8 +51,9 @@
 </form></article>
 {% endfor %}</section>
 {% endif %}
+</div><aside>
 <details>
-<summary>Effective policy</summary>
+<summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z M8 12l3 3 5-6"/></svg>Effective policy</summary>
 <p>Each request requires a fresh {% if separate %}separate{% else %}Pocket ID{% endif %} passkey check within {{age}} seconds.</p>
 {% if quorum>0 %}<p>Approvers · {{approvers}}</p><p>Quorum {{quorum}} · Request timeout {{timeout}} seconds</p>{% endif %}
 <p>Default {{default}} minutes · Maximum {{maximum}} minutes</p>
@@ -60,9 +65,10 @@
 {% for person in policy.permanent %}<li>{{person}}</li>{% endfor %}</ul>{% endif %}
 {% for warning in policy.warnings %}<p role="alert">{{warning}}</p>{% endfor %}
 </details>
-<details open><summary>My grants</summary>
-{% for (start,end,reason,status) in grants %}<article><b>{{status}}</b> · {{reason}}<br>{{start}} → {{end}} UTC</article>{% else %}No grants yet.{% endfor %}</details>
-<details><summary>Audit log</summary>{% for (at,id,event,reason) in events %}<article><b>{{event}}</b> · {{reason}}<br>{{at}} UTC · {{id}}</article>{% else %}No events yet.{% endfor %}</details>
-<details><summary>Emergency sign-out</summary><p>End grants across all roles and revoke all your Pocket ID sessions and application grants.</p>
+<details open><summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2"/></svg>My grants</summary>
+{% for (start,end,reason,status) in grants %}<article><b>{{status}}</b> · {{reason}}<br>{{start}} → {{end}} UTC</article>{% else %}<p>No grants yet.</p>{% endfor %}</details>
+<details><summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5Z M9 8h6m-6 4h6m-6 4h4"/></svg>Audit log</summary>{% for (at,id,event,reason) in events %}<article><b>{{event}}</b> · {{reason}}<br>{{at}} UTC · {{id}}</article>{% else %}<p>No events yet.</p>{% endfor %}</details>
+<details><summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10M6 6a9 9 0 1 0 12 0"/></svg>Emergency sign-out</summary><p>End grants across all roles and revoke all your Pocket ID sessions and application grants.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><button class="danger" name="action" value="panic">Sign out everywhere</button></form></details>
+</aside></div>
 </main><script src="/draft.js"></script></html>

@@ -472,7 +472,7 @@ async fn home(State(a): State<Shared>, s: Session, Query(q): Query<Selection>) -
     let permanent = a.policy.permanent_admins.contains(&i.id);
     let grants=sqlx::query_as("SELECT datetime(started,'unixepoch'),datetime(ends,'unixepoch'),reason,CASE WHEN revoked IS NOT NULL AND revoked<ends THEN 'Revoked' WHEN ends<=unixepoch() THEN 'Expired' ELSE 'Active' END FROM grants WHERE role=? AND uid=? ORDER BY started DESC LIMIT 50").bind(name).bind(&i.id).fetch_all(&a.db).await?;
     let active=sqlx::query_scalar("SELECT datetime(ends,'unixepoch') FROM grants WHERE role=? AND uid=? AND ends>unixepoch() AND revoked IS NULL").bind(name).bind(&i.id).fetch_optional(&a.db).await?.unwrap_or_default();
-    let events=sqlx::query_as("SELECT datetime(at,'unixepoch'),uid,event,reason FROM audit WHERE uid=? OR ? ORDER BY rowid DESC LIMIT 100").bind(&i.id).bind(permanent).fetch_all(&a.db).await?;
+    let events = recent_events(&a.db, &i.id, permanent).await?;
     let rules = r.rules(&users);
     let tickets = approval::tickets(&a.db, name, &rules, &users, &i.id).await?;
     Ok(Html(
@@ -571,6 +571,21 @@ fn validate_origin(url: &str) -> Result<()> {
     Ok(())
 }
 
+async fn recent_events(
+    db: &SqlitePool,
+    uid: &str,
+    permanent: bool,
+) -> Result<Vec<(String, String, String, String)>> {
+    let query = if permanent {
+        sqlx::query_as(
+            "SELECT datetime(at,'unixepoch'),uid,event,reason FROM audit ORDER BY id DESC LIMIT 100",
+        )
+    } else {
+        sqlx::query_as("SELECT datetime(at,'unixepoch'),uid,event,reason FROM audit WHERE uid=? ORDER BY id DESC LIMIT 100").bind(uid)
+    };
+    Ok(query.fetch_all(db).await?)
+}
+
 async fn migrate(db: &SqlitePool) -> Result<()> {
     let mut tx = db.begin().await?;
     const MIGRATIONS: &[(i64, &str)] = &[
@@ -582,6 +597,7 @@ async fn migrate(db: &SqlitePool) -> Result<()> {
         (5, include_str!("v5.sql")),
         (6, include_str!("v6.sql")),
         (7, include_str!("v7.sql")),
+        (8, include_str!("v8.sql")),
     ];
     let version = sqlx::query_scalar::<_, i64>("PRAGMA user_version")
         .fetch_one(&mut *tx)

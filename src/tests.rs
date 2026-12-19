@@ -730,3 +730,19 @@ async fn upgrade_preserves_votes_keys_and_audit_without_replaying_triggers() -> 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn audit_visibility_and_order() -> Result<()> {
+    let db = SqlitePool::connect("sqlite::memory:").await?;
+    migrate(&db).await?;
+    end_access(&db, "a", ADMIN, false).await?;
+    end_access(&db, "b", "library", false).await?;
+    let personal = recent_events(&db, "a", false).await?;
+    assert_eq!(personal.len(), 1);
+    assert_eq!(personal[0].1, "a");
+    let all = recent_events(&db, "admin", true).await?;
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].1, "b");
+    assert_eq!(all[1], personal[0]);
+    Ok(())
+}

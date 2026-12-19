@@ -14,7 +14,7 @@ pub async fn check(policy: &Policy, issuer: &str) -> Result<()> {
     )
     .await?;
     let users = admin::users(&http, issuer, policy, &token).await?;
-    let db = SqlitePool::connect(&required("MONITOR_DATABASE_URL")?).await?;
+    let db = connect_db(&required("MONITOR_DATABASE_URL")?).await?;
     let ids = users
         .iter()
         .filter(|u| u.is_admin && !policy.permanent_admins.contains(&u.id))
@@ -77,7 +77,7 @@ async fn observe(
 
 #[tokio::test]
 async fn continuous_observations_only() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     for (at, users, expected) in [
         (0, vec!["a"], vec![]),
         (60, vec!["a", "b"], vec![]),

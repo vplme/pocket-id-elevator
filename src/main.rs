@@ -586,6 +586,19 @@ async fn recent_events(
     Ok(query.fetch_all(db).await?)
 }
 
+async fn connect_db(url: &str) -> Result<SqlitePool> {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteSynchronous};
+    let options = url
+        .parse::<SqliteConnectOptions>()?
+        .foreign_keys(true)
+        .synchronous(SqliteSynchronous::Full)
+        .busy_timeout(Duration::from_secs(5));
+    Ok(SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await?)
+}
+
 async fn migrate(db: &SqlitePool) -> Result<()> {
     let mut tx = db.begin().await?;
     const MIGRATIONS: &[(i64, &str)] = &[
@@ -632,10 +645,9 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         .build()?;
     let provider =
         CoreProviderMetadata::discover_async(IssuerUrl::new(issuer.clone())?, &http).await?;
-    let db = SqlitePool::connect(
-        &env::var("DATABASE_URL").unwrap_or("sqlite://elevator.db?mode=rwc".into()),
-    )
-    .await?;
+    let db =
+        connect_db(&env::var("DATABASE_URL").unwrap_or("sqlite://elevator.db?mode=rwc".into()))
+            .await?;
     migrate(&db).await?;
     let a = Arc::new(App {
         policy,

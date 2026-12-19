@@ -38,7 +38,7 @@ async fn lifecycle() -> Result<()> {
 ],"pagination":{"totalPages":1}}"#}))
 .route("/api/admin/users/{id}",axum::routing::patch(move|axum::extract::Path(id):axum::extract::Path<String>,body:String|async move{record.lock().unwrap().push((id,body));StatusCode::NO_CONTENT}));
     tokio::spawn(axum::serve(listener, routes).into_future());
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     migrate(&db).await?;
     let mut a = App {
         db,
@@ -101,7 +101,7 @@ async fn pocket_id_live() -> Result<()> {
         CoreProviderMetadata::discover_async(IssuerUrl::new(issuer.clone())?, &http).await?;
     let path = env::temp_dir().join(format!("{}.db", random()));
     let url = format!("sqlite://{}?mode=rwc", path.display());
-    let db = SqlitePool::connect(&url).await?;
+    let db = connect_db(&url).await?;
     migrate(&db).await?;
     let mut policy: Policy = yaml_serde::from_str(CONFIG)?;
     policy.permanent_admins = vec![required("TEST_ROOT")?];
@@ -146,7 +146,7 @@ async fn pocket_id_live() -> Result<()> {
         .execute(&a.db)
         .await?;
     a.db.close().await;
-    a.db = SqlitePool::connect(&url).await?;
+    a.db = connect_db(&url).await?;
     a.reconcile().await?;
     a.reconcile().await?;
     assert_eq!(
@@ -283,7 +283,7 @@ fn policy_reports_unresolved_references() -> Result<()> {
 
 #[tokio::test]
 async fn approval_lifecycle() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     migrate(&db).await?;
     let users: Vec<_> = (0..3)
         .map(|_| User {
@@ -379,7 +379,7 @@ async fn approval_lifecycle() -> Result<()> {
 
 #[tokio::test]
 async fn passkey_reset_is_scoped_recent_and_once_only() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     migrate(&db).await?;
     let uid = random();
     let config = format!(
@@ -426,7 +426,7 @@ async fn passkey_reset_is_scoped_recent_and_once_only() -> Result<()> {
 
 #[tokio::test]
 async fn changed_rules_invalidate_open_votes() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     migrate(&db).await?;
     let p: Policy = yaml_serde::from_str(CONFIG)?;
     approval::sync_policy(&db, &p).await?;
@@ -473,7 +473,7 @@ fn group_role_isolation() -> Result<()> {
 
 #[tokio::test]
 async fn migration_preserves_existing_admin_records() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     sqlx::raw_sql(include_str!("schema.sql"))
         .execute(&db)
         .await?;
@@ -498,7 +498,7 @@ async fn migration_preserves_existing_admin_records() -> Result<()> {
 
 #[tokio::test]
 async fn approvals_cannot_cross_role_boundaries() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     migrate(&db).await?;
     let owner = random();
     let reviewer = random();
@@ -569,7 +569,7 @@ async fn approvals_cannot_cross_role_boundaries() -> Result<()> {
 
 #[tokio::test]
 async fn failed_migration_rolls_back_and_unknown_versions_are_rejected() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     sqlx::query("CREATE TABLE managed_groups(dummy TEXT)")
         .execute(&db)
         .await?;
@@ -599,7 +599,7 @@ async fn failed_migration_rolls_back_and_unknown_versions_are_rejected() -> Resu
 
 #[tokio::test]
 async fn end_is_role_scoped_and_panic_survives_audit_cleanup() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     migrate(&db).await?;
     let mut policy: Policy = yaml_serde::from_str(&format!("{CONFIG}{GROUP_ROLE}"))?;
     let users = [User {
@@ -651,7 +651,7 @@ async fn end_is_role_scoped_and_panic_survives_audit_cleanup() -> Result<()> {
 
 #[tokio::test]
 async fn migrate_v3_cutoffs() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     sqlx::raw_sql(concat!(
         include_str!("schema.sql"),
         include_str!("v3.sql"),
@@ -680,7 +680,7 @@ async fn migrate_v3_cutoffs() -> Result<()> {
 
 #[tokio::test]
 async fn upgrade_preserves_votes_keys_and_audit_without_replaying_triggers() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     sqlx::raw_sql(concat!(
         include_str!("schema.sql"),
         include_str!("v3.sql"),
@@ -733,7 +733,7 @@ async fn upgrade_preserves_votes_keys_and_audit_without_replaying_triggers() -> 
 
 #[tokio::test]
 async fn audit_visibility_and_order() -> Result<()> {
-    let db = SqlitePool::connect("sqlite::memory:").await?;
+    let db = connect_db("sqlite::memory:").await?;
     migrate(&db).await?;
     end_access(&db, "a", ADMIN, false).await?;
     end_access(&db, "b", "library", false).await?;
@@ -744,5 +744,47 @@ async fn audit_visibility_and_order() -> Result<()> {
     assert_eq!(all.len(), 2);
     assert_eq!(all[0].1, "b");
     assert_eq!(all[1], personal[0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pool_configures_each_file_connection() -> Result<()> {
+    let path = env::temp_dir().join(format!("{}.db", random()));
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let db = connect_db(&url).await?;
+    migrate(&db).await?;
+    let first = db.acquire().await?;
+    let second = db.acquire().await?;
+    for mut conn in [first, second] {
+        for (pragma, expected) in [
+            ("PRAGMA foreign_keys", 1),
+            ("PRAGMA synchronous", 2),
+            ("PRAGMA busy_timeout", 5000),
+        ] {
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(pragma)
+                    .fetch_one(&mut *conn)
+                    .await?,
+                expected
+            );
+        }
+    }
+    db.close().await;
+    let db = connect_db(&url).await?;
+    migrate(&db).await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("PRAGMA integrity_check")
+            .fetch_one(&db)
+            .await?,
+        "ok"
+    );
+    assert!(
+        sqlx::query("PRAGMA foreign_key_check")
+            .fetch_optional(&db)
+            .await?
+            .is_none()
+    );
+    db.close().await;
+    std::fs::remove_file(path)?;
     Ok(())
 }

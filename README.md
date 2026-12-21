@@ -164,11 +164,13 @@ The elevator owns **all membership** of each managed group. On first adoption it
 
 ## Releases
 
-Releases are cut automatically from `main`, at most once a night (03:17 UTC), when a pull request merged since the last release asks for one. A release runs CI on that commit, pushes the `linux/amd64` image `ghcr.io/vplme/pocket-id-elevator` tagged `X.Y.Z`, `X.Y` and `latest`, and creates a GitHub release with notes grouped into breaking changes, features and fixes, written by [git-cliff](https://git-cliff.org) (`cliff.toml`). The release version is passed into the build as `APP_VERSION` (`build.rs`); `Cargo.toml` is not bumped.
+Releases are cut automatically from `main`, at most once a night (03:17 UTC), when a commit since the last release calls for one. A release runs CI on that commit, pushes the `linux/amd64` image `ghcr.io/vplme/pocket-id-elevator` tagged `X.Y.Z`, `X.Y` and `latest`, and creates a GitHub release with notes grouped into breaking changes, features and fixes, written by [git-cliff](https://git-cliff.org) (`cliff.toml`). The release version is passed into the build as `APP_VERSION` (`build.rs`); `Cargo.toml` is not bumped.
 
-Pull requests are squash-merged into one commit whose subject is the PR title and whose body is the PR description, so the **PR title** decides the version and must follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) (checked in CI). Commits on the branch can say anything; they do not reach `main`. A `BREAKING CHANGE:` line in the PR description also counts as a breaking change.
+Every commit and PR title must follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Repository admins can push directly to `main`. Everyone else uses squash-merged PRs. CI checks the PR title, which becomes the commit subject. The PR description becomes the commit body. For direct pushes, check each subject with `scripts/release.sh check-title "<subject>"`.
 
-| PR title | Release |
+The release job reads commits on `main`. A `BREAKING CHANGE:` line in a commit body also counts as a breaking change.
+
+| Commit subject | Release |
 | --- | --- |
 | `feat: …`, `feat(scope): …` | minor (0.4.0 → 0.5.0) |
 | `fix: …`, `perf: …`, `revert: …` | patch (0.4.0 → 0.4.1) |

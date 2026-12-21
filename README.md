@@ -127,7 +127,7 @@ See [Independent monitoring](ARCHITECTURE.md#independent-monitoring) for how the
 
 ### Optional approval
 
-Uncomment the approval block in policy.example.yaml. Approvers can be selected by groups or user IDs. Quorum must be reachable without the requester. If too few other approvers are available, Elevator refuses the request and logs affected role and user IDs at startup. Startup still requires enough total approvers for quorum.
+Uncomment the approval block in policy.example.yaml. Only eligible users, role approvers and permanent admins see effective policy details. Approvers can be selected by groups or user IDs. Quorum must be reachable without the requester. If too few other approvers are available, Elevator refuses the request and logs affected role and user IDs at startup. Startup still requires enough total approvers for quorum.
 
 Dashboard directory data may lag by five seconds. Refresh the dashboard to see outstanding requests and decisions. To change the reason or duration, cancel and resubmit. Activate approved requests before the original timeout. See [From request to grant](ARCHITECTURE.md#from-request-to-grant) for voting and activation rules.
 

@@ -77,6 +77,31 @@ async fn lifecycle() -> Result<()> {
     a.policy.permanent_admins = vec![random()];
     assert!(a.reconcile().await.is_err());
     assert_eq!(changes.lock().unwrap().len(), 3);
+    a.policy = yaml_serde::from_str(CONFIG)?;
+    let app = Arc::new(a);
+    for (id, visible) in [("other", false), ("daily", true)] {
+        let response = home(
+            ConnectInfo("127.0.0.1:42".parse()?),
+            HeaderMap::new(),
+            State(app.clone()),
+            signed_in(id).await?,
+            Query(Selection { role: None }),
+        )
+        .await
+        .map_err(|e| e.0)?;
+        let html = String::from_utf8(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await?
+                .to_vec(),
+        )?;
+        assert_eq!(html.contains("Effective policy"), visible);
+        assert_eq!(html.contains("elevate-pocket-id-admin"), visible);
+        assert_eq!(
+            html.contains("This account cannot request temporary access."),
+            !visible
+        );
+    }
+
     Ok(())
 }
 
@@ -900,4 +925,17 @@ async fn dashboard_cache() -> Result<()> {
     assert_eq!(tokens.load(Ordering::Relaxed), 1);
     assert_eq!(reads.load(Ordering::Relaxed), 2);
     Ok(())
+}
+async fn signed_in(id: &str) -> Result<Session> {
+    let s = Session::new(None, Arc::new(sessions::Sessions::default()), None);
+    s.insert(
+        "identity",
+        Identity {
+            id: id.into(),
+            csrf: "csrf".into(),
+            issued: now(),
+        },
+    )
+    .await?;
+    Ok(s)
 }

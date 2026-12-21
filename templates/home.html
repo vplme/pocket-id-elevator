@@ -21,7 +21,7 @@
 <h2>Grant active until {{active}} UTC</h2><button name="action" value="end">End now</button>
 {% else if waiting %}<h2>Request submitted</h2><button name="action" value="end">Cancel request</button>
 {% else if allowed && !reachable %}This role cannot currently be requested because too few other approvers are available.
-{% else if separate && keys.is_empty() %}<p>Register a separate passkey below before requesting access or reviewing requests.</p>
+{% else if show_policy && separate && keys.is_empty() %}<p>Register a separate passkey below before requesting access or reviewing requests.</p>
 {% else if allowed %}
 <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z M12 8v8m-4-4h8"/></svg>Request temporary access</h2>
 {% if quorum>0 %}<p>Requires {{quorum}} approval(s). Return here to activate after approval.</p>{% endif %}
@@ -53,6 +53,7 @@
 {% endfor %}</section>
 {% endif %}
 </div><aside>
+{% if show_policy %}
 <details>
 <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z M8 12l3 3 5-6"/></svg>Effective policy</summary>
 <p>Each request requires a fresh {% if separate %}separate{% else %}Pocket ID{% endif %} passkey check within {{age}} seconds.</p>
@@ -66,6 +67,7 @@
 {% for person in policy.permanent %}<li>{{person}}</li>{% endfor %}</ul>{% endif %}
 {% for warning in policy.warnings %}<p role="alert">{{warning}}</p>{% endfor %}
 </details>
+{% endif %}
 <details open><summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2"/></svg>My grants</summary>
 {% for (start,end,reason,status) in grants %}<article><b>{{status}}</b> · {{reason}}<br>{{start}} → {{end}} UTC</article>{% else %}<p>No grants yet.</p>{% endfor %}</details>
 <details><summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5Z M9 8h6m-6 4h6m-6 4h4"/></svg>Audit log</summary>{% for (at,id,event,reason) in events %}<article><b>{{event}}</b> · {{reason}}<br>{{at}} UTC · {{id}}</article>{% else %}<p>No events yet.</p>{% endfor %}</details>

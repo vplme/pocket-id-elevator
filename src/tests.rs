@@ -108,6 +108,7 @@ async fn pocket_id_live() -> Result<()> {
         client: random(),
         password: random(),
         lock: Default::default(),
+        client_header: None,
         rates: Default::default(),
         last: AtomicI64::new(0),
     };
@@ -803,6 +804,7 @@ async fn mock_app(issuer: String) -> Result<App> {
         client: random(),
         password: random(),
         lock: Default::default(),
+        client_header: None,
         rates: Default::default(),
         last: AtomicI64::new(0),
     };
@@ -858,5 +860,22 @@ async fn renamed_group() -> Result<()> {
     groups::sync(&a, "test").await?;
     assert_eq!(recv.try_recv()?, serde_json::json!({"userIds":[]}));
     assert!(recv.try_recv().is_err());
+    Ok(())
+}
+#[tokio::test]
+async fn client_limits() -> Result<()> {
+    let mut a = mock_app("http://localhost".into()).await?;
+    a.client_header = Some(HeaderName::from_static("x-forwarded-for"));
+    let mut headers = HeaderMap::new();
+    headers.append("x-forwarded-for", "192.0.2.3".parse()?);
+    headers.append("x-forwarded-for", "192.0.2.4, 192.0.2.1".parse()?);
+    let first = "192.0.2.1".parse()?;
+    assert_eq!(a.address("127.0.0.1:42".parse()?, &headers), first);
+    for _ in 0..60 {
+        assert!(!a.limited(first, true));
+    }
+    assert!(a.limited(first, true));
+    assert!(!a.limited(first, false));
+    assert!(!a.limited("192.0.2.2".parse()?, true));
     Ok(())
 }

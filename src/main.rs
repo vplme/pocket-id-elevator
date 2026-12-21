@@ -1,3 +1,14 @@
+use axum::{
+    extract::ConnectInfo,
+    http::{HeaderMap, HeaderName},
+};
+use std::net::{IpAddr, SocketAddr};
+#[derive(Default)]
+struct Rates {
+    minute: i64,
+    total: [u16; 2],
+    clients: std::collections::HashMap<IpAddr, [u16; 2]>,
+}
 use anyhow::{Context, Result, ensure};
 use askama::Template;
 use axum::{
@@ -44,7 +55,8 @@ struct App {
     callback: RedirectUrl,
     lock: tokio::sync::Mutex<()>,
     last: AtomicI64,
-    rates: std::sync::Mutex<(i64, u32, u32)>,
+    rates: std::sync::Mutex<Rates>,
+    client_header: Option<HeaderName>,
 }
 fn now() -> i64 {
     SystemTime::now()
@@ -101,14 +113,45 @@ struct Flow {
     request: Option<Intent>,
 }
 impl App {
-    fn limited(&self, login: bool) -> bool {
-        let mut counts = self.rates.lock().unwrap();
-        if counts.0 != now() / 60 {
-            *counts = (now() / 60, 0, 0)
+    fn address(&self, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+        self.client_header
+            .as_ref()
+            .and_then(|name| {
+                headers
+                    .get_all(name)
+                    .iter()
+                    .next_back()?
+                    .to_str()
+                    .ok()?
+                    .rsplit(',')
+                    .next()?
+                    .trim()
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(peer.ip())
+    }
+    fn limited(&self, ip: IpAddr, login: bool) -> bool {
+        let mut rates = self.rates.lock().unwrap();
+        let minute = now() / 60;
+        if rates.minute != minute {
+            *rates = Rates {
+                minute,
+                ..Default::default()
+            };
         }
-        let count = if login { &mut counts.1 } else { &mut counts.2 };
+        let bucket = usize::from(login);
+        // Only accepted starts consume global capacity, bounding the map at 1200 entries.
+        if rates.total[bucket] >= 600 {
+            return true;
+        }
+        let count = &mut rates.clients.entry(ip).or_default()[bucket];
+        if *count >= 60 {
+            return true;
+        }
         *count += 1;
-        *count > 60
+        rates.total[bucket] += 1;
+        false
     }
     fn oidc(
         &self,
@@ -149,9 +192,6 @@ impl App {
                 return denied();
             };
             return keys::begin(self, name, &s, &i, request, None, false).await;
-        }
-        if self.limited(request.is_none()) {
-            return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
         }
         let (challenge, v) = PkceCodeChallenge::new_random_sha256();
         let (url, state, nonce) = self
@@ -330,6 +370,8 @@ struct Action {
     reason: Option<String>,
 }
 async fn action(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     State(a): State<Shared>,
     s: Session,
     Query(q): Query<Selection>,
@@ -345,6 +387,11 @@ async fn action(
     let Some(role) = a.policy.roles.get(name) else {
         return denied();
     };
+    if !matches!(f.action.as_str(), "panic" | "logout" | "end")
+        && a.limited(a.address(peer, &headers), false)
+    {
+        return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
+    }
     match f.action.as_str() {
         "request" => {
             let minutes = f.minutes.unwrap_or_default();
@@ -457,12 +504,21 @@ struct Home<'a> {
     waiting: bool,
     reachable: bool,
 }
-async fn home(State(a): State<Shared>, s: Session, Query(q): Query<Selection>) -> Web {
+async fn home(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    State(a): State<Shared>,
+    s: Session,
+    Query(q): Query<Selection>,
+) -> Web {
     let name = q.role.as_deref().unwrap_or(ADMIN);
     let Some(r) = a.policy.roles.get(name) else {
         return denied();
     };
     let Some(i) = a.identity(&s).await? else {
+        if a.limited(a.address(peer, &headers), true) {
+            return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
+        }
         return a.start(s, name, None).await;
     };
     let users = a.users(&a.token().await?).await?;
@@ -684,6 +740,10 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         callback: RedirectUrl::new(format!("{origin}/callback"))?,
         last: AtomicI64::new(0),
         lock: Default::default(),
+        client_header: env::var("TRUSTED_CLIENT_IP_HEADER")
+            .ok()
+            .map(|h| h.parse())
+            .transpose()?,
         rates: Default::default(),
     });
     if a.policy.roles.iter().any(|(_, r)| r.approval.is_some()) {
@@ -810,7 +870,11 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
     })
     .await?;
     tokio::try_join!(
-        axum::serve(public, web).into_future(),
+        axum::serve(
+            public,
+            web.into_make_service_with_connect_info::<SocketAddr>()
+        )
+        .into_future(),
         axum::serve(local, internal).into_future()
     )?;
     Ok(())

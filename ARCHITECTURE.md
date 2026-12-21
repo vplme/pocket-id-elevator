@@ -8,6 +8,8 @@ Elevator uses two Pocket ID clients. In the demo, **Elevator** (`elevator-web`) 
 
 The service uses the [OAuth 2.0 client credentials grant](https://pocket-id.org/docs/api#use-oauth-for-a-service). It authenticates to `POST {ISSUER}/api/oidc/token` with HTTP Basic using `SERVICE_ID` and `SERVICE_SECRET`, requesting `grant_type=client_credentials` and `resource={ISSUER}/api`. It sends the resulting short-lived bearer token to `{ISSUER}/api/admin/` endpoints. The secret and token stay on the server. Only the demo setup and test scripts use the static bootstrap API key.
 
+Login and action starts use separate per-IP and global minute counters. End now, panic and logout bypass both limits.
+
 The browser holds a `__Host-elevator` session cookie with `Secure`, `HttpOnly` and `SameSite=Lax`. Lax lets the browser send the cookie on Pocket ID’s top-level GET redirect to `/callback`, even across sites. The server keeps sessions and pending authentication flows in memory. Restarting clears them.
 
 The callback checks session-bound state, exchanges the code using PKCE, and validates the signed ID token, nonce and `auth_time`. A pending action also requires the same user who started it. The browser then returns to the selected role. Freshness alone cannot identify the sign-in method, so the interactive client must require passkey re-authentication.

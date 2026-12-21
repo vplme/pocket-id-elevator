@@ -185,7 +185,7 @@ pub async fn begin(
     let Some(role) = a.policy.roles.get(name) else {
         return denied();
     };
-    if !role.separate() || a.limited(false) {
+    if !role.separate() {
         return denied();
     }
     let keys = load(&a.db, &i.id).await?;

@@ -56,7 +56,9 @@ async fn failed_migration_rolls_back_and_can_resume() -> Result<()> {
         .await?,
         0
     );
-    sqlx::query("DROP TABLE managed_groups").execute(&db).await?;
+    sqlx::query("DROP TABLE managed_groups")
+        .execute(&db)
+        .await?;
     migrate(&db).await?;
     migrate(&db).await?;
     assert_eq!(

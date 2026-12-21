@@ -1,11 +1,21 @@
 use super::*;
+use sqlx::migrate::Migrate;
+
+// Apply the same embedded migrations up to a historical version, using
+// SQLx's migration history so the normal runner can resume from there.
+async fn migrate_through(db: &SqlitePool, version: i64) -> Result<()> {
+    let mut conn = db.acquire().await?;
+    conn.ensure_migrations_table().await?;
+    for migration in MIGRATOR.iter().take_while(|m| m.version <= version) {
+        conn.apply(migration).await?;
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn migration_preserves_existing_admin_records() -> Result<()> {
     let db = connect_db("sqlite::memory:").await?;
-    sqlx::raw_sql(include_str!("../../migrations/schema.sql"))
-        .execute(&db)
-        .await?;
+    migrate_through(&db, 1).await?;
     sqlx::raw_sql(
         "INSERT INTO grants VALUES('a',1,901,'work',NULL);
     INSERT INTO requests VALUES('ticket','b',30,'review',123,'Pending');",
@@ -26,45 +36,57 @@ async fn migration_preserves_existing_admin_records() -> Result<()> {
 }
 
 #[tokio::test]
-async fn failed_migration_rolls_back_and_unknown_versions_are_rejected() -> Result<()> {
+async fn failed_migration_rolls_back_and_can_resume() -> Result<()> {
     let db = connect_db("sqlite::memory:").await?;
     sqlx::query("CREATE TABLE managed_groups(dummy TEXT)")
         .execute(&db)
         .await?;
     assert!(migrate(&db).await.is_err());
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("PRAGMA user_version")
-            .fetch_one(&db)
+        sqlx::query_scalar::<_, i64>("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&db)
             .await?,
-        0
+        [1]
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sqlite_schema WHERE name='grants'")
-            .fetch_one(&db)
-            .await?,
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM pragma_table_info('grants') WHERE name='role'"
+        )
+        .fetch_one(&db)
+        .await?,
         0
     );
-    sqlx::query("PRAGMA user_version=999").execute(&db).await?;
-    assert!(
-        migrate(&db)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("unsupported database version")
+    sqlx::query("DROP TABLE managed_groups").execute(&db).await?;
+    migrate(&db).await?;
+    migrate(&db).await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&db)
+            .await?,
+        MIGRATOR.iter().map(|m| m.version).collect::<Vec<_>>()
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn migrate_v3_cutoffs() -> Result<()> {
+async fn changed_migration_checksum_is_rejected() -> Result<()> {
     let db = connect_db("sqlite::memory:").await?;
-    sqlx::raw_sql(concat!(
-        include_str!("../../migrations/schema.sql"),
-        include_str!("../../migrations/v3.sql"),
-        "PRAGMA user_version=3;
-         INSERT INTO audit VALUES(1,'a','End now','User requested'),(2,'a','End now','library'),
-          (3,'a','Panic','All roles'),(4,'a','Panic','All roles'),(5,'a','Passkey reset','test');"
-    ))
+    migrate(&db).await?;
+    sqlx::query("UPDATE _sqlx_migrations SET checksum=X'00' WHERE version=1")
+        .execute(&db)
+        .await?;
+    assert!(migrate(&db).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn migration_preserves_legacy_cutoffs() -> Result<()> {
+    let db = connect_db("sqlite::memory:").await?;
+    migrate_through(&db, 2).await?;
+    sqlx::raw_sql(
+        "INSERT INTO audit VALUES(1,'a','End now','User requested'),(2,'a','End now','library'),
+          (3,'a','Panic','All roles'),(4,'a','Panic','All roles'),(5,'a','Passkey reset','test');",
+    )
     .execute(&db)
     .await?;
     migrate(&db).await?;
@@ -87,17 +109,15 @@ async fn migrate_v3_cutoffs() -> Result<()> {
 #[tokio::test]
 async fn upgrade_preserves_votes_keys_and_audit_without_replaying_triggers() -> Result<()> {
     let db = connect_db("sqlite::memory:").await?;
-    sqlx::raw_sql(concat!(
-        include_str!("../../migrations/schema.sql"),
-        include_str!("../../migrations/v3.sql"),
-        "PRAGMA user_version=3;
-         INSERT INTO grants VALUES('a',1,901,'work',NULL,'library');
+    migrate_through(&db, 2).await?;
+    sqlx::raw_sql(
+        "INSERT INTO grants VALUES('a',1,901,'work',NULL,'library');
          INSERT INTO requests VALUES('r','b',15,'work',900,'Approved','library');
          INSERT INTO votes VALUES('r','c');
          INSERT INTO passkeys VALUES('k','b','key','credential','data');
          INSERT INTO resets VALUES('b',42);
-         INSERT INTO managed_groups VALUES('library','g','readers');"
-    ))
+         INSERT INTO managed_groups VALUES('library','g','readers');",
+    )
     .execute(&db)
     .await?;
     migrate(&db).await?;

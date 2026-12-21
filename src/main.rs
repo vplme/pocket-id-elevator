@@ -685,52 +685,10 @@ async fn connect_db(url: &str) -> Result<SqlitePool> {
         .await?)
 }
 
-async fn migrate(db: &SqlitePool) -> Result<()> {
-    let mut tx = db.begin().await?;
-    // Roll back before returning, not on drop, so the lock is released
-    // before the caller's next query.
-    if let Err(e) = apply_migrations(&mut tx).await {
-        tx.rollback().await?;
-        return Err(e);
-    }
-    tx.commit().await?;
-    Ok(())
-}
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
-async fn apply_migrations(tx: &mut sqlx::SqliteConnection) -> Result<()> {
-    const MIGRATIONS: &[(i64, &str)] = &[
-        (
-            3,
-            concat!(
-                include_str!("../migrations/schema.sql"),
-                "\n",
-                include_str!("../migrations/v3.sql")
-            ),
-        ),
-        (4, include_str!("../migrations/v4.sql")),
-        (5, include_str!("../migrations/v5.sql")),
-        (6, include_str!("../migrations/v6.sql")),
-        (7, include_str!("../migrations/v7.sql")),
-        (8, include_str!("../migrations/v8.sql")),
-    ];
-    let version = sqlx::query_scalar::<_, i64>("PRAGMA user_version")
-        .fetch_one(&mut *tx)
-        .await?;
-    ensure!(
-        version == 0 || MIGRATIONS.iter().any(|&(v, _)| v == version),
-        "unsupported database version {version}"
-    );
-    for &(target, sql) in MIGRATIONS {
-        if target > version {
-            sqlx::raw_sql(sql)
-                .execute(&mut *tx)
-                .await
-                .with_context(|| format!("migrating database to version {target}"))?;
-            sqlx::query(&format!("PRAGMA user_version={target}"))
-                .execute(&mut *tx)
-                .await?;
-        }
-    }
+async fn migrate(db: &SqlitePool) -> Result<()> {
+    MIGRATOR.run(db).await?;
     Ok(())
 }
 

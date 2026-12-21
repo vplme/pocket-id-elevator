@@ -37,6 +37,17 @@ async function login(browser, link) {
   return {page, click, verify, adminStatus, cdp}
 }
 
+// Directory data is cached for five seconds. Server-rendered pages need a reload.
+async function expectAccess(page, expected) {
+  const status = page.locator('.identity strong')
+  const deadline = Date.now() + 10000
+  while (await status.textContent() !== expected && Date.now() < deadline) {
+    await page.waitForTimeout(500)
+    await page.reload()
+  }
+  assert.equal(await status.textContent(), expected)
+}
+
 async function test(browser) {
   const {page, click, verify, adminStatus} = await login(browser, process.env.TEST_LINK)
   await page.getByText('Request temporary access').waitFor()
@@ -62,7 +73,7 @@ async function test(browser) {
     await click('Verify with Pocket ID →')
     await verify()
     await page.getByText(/Grant active until/).waitFor()
-    await page.getByText('administrator', {exact: true}).waitFor()
+    await expectAccess(page, 'administrator')
     assert.equal(await adminStatus(), 200)
   }
   await elevate()
@@ -121,9 +132,9 @@ async function v2(browser) {
   await click('Verify with separate passkey')
   await prove(daily)
   await page.getByText(/Grant active until/).waitFor()
-  await page.getByText(/librarians · Member/).waitFor()
+  await expectAccess(page, 'librarians · Member')
   await click('End now')
-  await page.getByText(/librarians · Not a member/).waitFor()
+  await expectAccess(page, 'librarians · Not a member')
   assert.equal(await adminStatus(), 200)
   await page.getByRole('link', {name:'Pocket ID Admin'}).click()
   await click('End now')

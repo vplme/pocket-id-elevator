@@ -15,8 +15,10 @@ pub struct User {
     pub user_groups: Option<Vec<Group>>,
 }
 #[derive(Deserialize)]
-struct Token {
-    access_token: String,
+pub struct Token {
+    #[serde(default)]
+    expires_in: u64,
+    pub access_token: String,
 }
 #[derive(Deserialize)]
 struct Page {
@@ -34,10 +36,9 @@ pub async fn token(
     issuer: &str,
     service: &str,
     secret: &str,
-) -> Result<String> {
+) -> Result<Token> {
     let resource = format!("{}/api", issuer);
-    Ok(http
-        .post(format!("{resource}/oidc/token"))
+    http.post(format!("{resource}/oidc/token"))
         .basic_auth(service, Some(secret))
         .form(&[
             ("grant_type", "client_credentials"),
@@ -47,8 +48,8 @@ pub async fn token(
         .await?
         .error_for_status()?
         .json::<Token>()
-        .await?
-        .access_token)
+        .await
+        .map_err(Into::into)
 }
 pub fn users_url(issuer: &str) -> String {
     format!("{}/api/admin/users", issuer)
@@ -84,9 +85,37 @@ pub async fn users(
     anyhow::bail!("pagination limit")
 }
 
+#[derive(Default)]
+pub struct Cache {
+    token: tokio::sync::Mutex<Option<(std::time::Instant, Token)>>,
+    dashboard: tokio::sync::Mutex<Option<(std::time::Instant, Arc<Vec<User>>)>>,
+}
 impl App {
+    pub async fn dashboard_users(&self) -> Result<Arc<Vec<User>>> {
+        let mut cache = self.cache.dashboard.lock().await;
+        if let Some((at, users)) = &*cache
+            && at.elapsed() < Duration::from_secs(5)
+        {
+            return Ok(users.clone());
+        }
+        let at = std::time::Instant::now();
+        let users = Arc::new(self.users(&self.token().await?).await?);
+        *cache = Some((at, users.clone()));
+        Ok(users)
+    }
+
     pub async fn token(&self) -> Result<String> {
-        token(&self.http, &self.issuer, &self.service, &self.secret).await
+        let mut cache = self.cache.token.lock().await;
+        if let Some((at, t)) = &*cache
+            && at.elapsed().as_secs() < t.expires_in.saturating_sub(30)
+        {
+            return Ok(t.access_token.clone());
+        }
+        let at = std::time::Instant::now();
+        let t = token(&self.http, &self.issuer, &self.service, &self.secret).await?;
+        let value = t.access_token.clone();
+        *cache = Some((at, t));
+        Ok(value)
     }
     pub fn users_url(&self) -> String {
         users_url(&self.issuer)

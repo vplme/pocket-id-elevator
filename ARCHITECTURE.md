@@ -6,7 +6,7 @@ Elevator runs as a single Rust process. Axum serves HTML forms rendered with Ask
 
 Elevator uses two Pocket ID clients. In the demo, **Elevator** (`elevator-web`) signs users in through OpenID Connect. **Elevator Service** (`elevator-service`) acts as itself to read the directory, change admin rights, manage groups and revoke sessions. This lets the worker remove expired privileges even after the user signs out.
 
-The service uses the [OAuth 2.0 client credentials grant](https://pocket-id.org/docs/api#use-oauth-for-a-service). It authenticates to `POST {ISSUER}/api/oidc/token` with HTTP Basic using `SERVICE_ID` and `SERVICE_SECRET`, requesting `grant_type=client_credentials` and `resource={ISSUER}/api`. It sends the resulting short-lived bearer token to `{ISSUER}/api/admin/` endpoints. The secret and token stay on the server. Only the demo setup and test scripts use the static bootstrap API key.
+The service uses the [OAuth 2.0 client credentials grant](https://pocket-id.org/docs/api#use-oauth-for-a-service). It authenticates to `POST {ISSUER}/api/oidc/token` with HTTP Basic using `SERVICE_ID` and `SERVICE_SECRET`, requesting `grant_type=client_credentials` and `resource={ISSUER}/api`. It sends the resulting short-lived bearer token to `{ISSUER}/api/admin/` endpoints. The service caches tokens until 30 seconds before expiry when a lifetime is supplied. The secret and token stay on the server. Only the demo setup and test scripts use the static bootstrap API key.
 
 Login and action starts use separate per-IP and global minute counters. End now, panic and logout bypass both limits.
 
@@ -48,3 +48,5 @@ The read-only `check-admins` command uses separate credentials and its own datab
 The monitor cannot see changes between polls. Adjacent grants can trigger an alert, and pre-existing access can take a full maximum duration to detect. It checks only the admin flag. An external scheduler must alert on failures and missed runs.
 
 See the [README](README.md) for deployment, configuration and testing.
+
+Dashboard directory data can lag by five seconds. Authorization and reconciliation read the directory directly.

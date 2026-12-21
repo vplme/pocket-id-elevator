@@ -55,6 +55,7 @@ struct App {
     callback: RedirectUrl,
     lock: tokio::sync::Mutex<()>,
     last: AtomicI64,
+    cache: admin::Cache,
     rates: std::sync::Mutex<Rates>,
     client_header: Option<HeaderName>,
 }
@@ -521,7 +522,7 @@ async fn home(
         }
         return a.start(s, name, None).await;
     };
-    let users = a.users(&a.token().await?).await?;
+    let users = a.dashboard_users().await?;
     let Some(u) = users.iter().find(|u| u.id == i.id && !u.disabled) else {
         return denied();
     };
@@ -744,6 +745,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
             .ok()
             .map(|h| h.parse())
             .transpose()?,
+        cache: Default::default(),
         rates: Default::default(),
     });
     if a.policy.roles.iter().any(|(_, r)| r.approval.is_some()) {

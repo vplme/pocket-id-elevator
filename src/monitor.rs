@@ -13,7 +13,7 @@ pub async fn check(policy: &Policy, issuer: &str) -> Result<()> {
         &required("MONITOR_SECRET")?,
     )
     .await?;
-    let users = admin::users(&http, issuer, policy, &token).await?;
+    let users = admin::users(&http, issuer, policy, &token.access_token).await?;
     let db = connect_db(&required("MONITOR_DATABASE_URL")?).await?;
     let ids = users
         .iter()

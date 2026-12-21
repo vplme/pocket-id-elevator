@@ -109,6 +109,7 @@ async fn pocket_id_live() -> Result<()> {
         password: random(),
         lock: Default::default(),
         client_header: None,
+        cache: Default::default(),
         rates: Default::default(),
         last: AtomicI64::new(0),
     };
@@ -805,6 +806,7 @@ async fn mock_app(issuer: String) -> Result<App> {
         password: random(),
         lock: Default::default(),
         client_header: None,
+        cache: Default::default(),
         rates: Default::default(),
         last: AtomicI64::new(0),
     };
@@ -877,5 +879,25 @@ async fn client_limits() -> Result<()> {
     assert!(a.limited(first, true));
     assert!(!a.limited(first, false));
     assert!(!a.limited("192.0.2.2".parse()?, true));
+    Ok(())
+}
+#[tokio::test]
+async fn dashboard_cache() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let a = mock_app(format!("http://{}", listener.local_addr()?)).await?;
+    let tokens = Arc::new(AtomicI64::new(0));
+    let calls = tokens.clone();
+    let reads = Arc::new(AtomicI64::new(0));
+    let count = reads.clone();
+    let routes=Router::new()
+ .route("/api/oidc/token",axum::routing::post(move||async move{calls.fetch_add(1,Ordering::Relaxed);axum::Json(serde_json::json!({"access_token":"test","expires_in":300}))}))
+ .route("/api/admin/users",get(move||async move{count.fetch_add(1,Ordering::Relaxed);r#"{"data":[{"id":"11111111-1111-4111-8111-111111111111","username":"breakglass","isAdmin":true,"disabled":false}],"pagination":{"totalPages":1,"totalItems":1}}"#}));
+    tokio::spawn(axum::serve(listener, routes).into_future());
+    for _ in 0..2 {
+        a.dashboard_users().await?;
+    }
+    a.reconcile().await?;
+    assert_eq!(tokens.load(Ordering::Relaxed), 1);
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
     Ok(())
 }

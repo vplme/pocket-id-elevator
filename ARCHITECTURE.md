@@ -49,6 +49,6 @@ The read-only `check-admins` command uses separate credentials and its own datab
 
 The monitor cannot see changes between polls. Adjacent grants can trigger an alert, and pre-existing access can take a full maximum duration to detect. It checks only the admin flag. An external scheduler must alert on failures and missed runs.
 
-See the [README](README.md) for deployment, configuration and testing.
+See [Installation](INSTALL.md) for deployment and configuration and [Contributing](CONTRIBUTING.md) for testing.
 
 Dashboard directory data can lag by five seconds. Authorization and reconciliation read the directory directly.

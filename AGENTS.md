@@ -17,4 +17,4 @@ Validate each subject with `scripts/release.sh check-title "<subject>"`. CI chec
 - `!` before the colon for a breaking change (`feat!:`), such as a removed or renamed setting or policy field, a changed API, or a SQLite migration that cannot be undone.
 - `docs:`, `test:`, `ci:`, `build:`, `chore:`, `refactor:` release nothing.
 
-The version and notes come from git-cliff (`cliff.toml`) through `scripts/release.sh`. See the Releases section of the README.
+The version and notes come from git-cliff (`cliff.toml`) through `scripts/release.sh`. See [Releases](RELEASES.md).

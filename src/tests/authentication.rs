@@ -99,3 +99,64 @@ async fn callback_checks() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn protected_actions_bind_the_intent_before_step_up() -> Result<()> {
+    let a = Arc::new(mock_app("https://id.example.org".into()).await?);
+    for operation in ["request", "approve", "reject", "activate"] {
+        for valid in [false, true] {
+            let session = signed_in(DAILY).await?;
+            let response = action(
+                ConnectInfo("127.0.0.1:42".parse()?),
+                HeaderMap::new(),
+                State(a.clone()),
+                session.clone(),
+                Query(Selection { role: None }),
+                Form(Action {
+                    csrf: "csrf".into(),
+                    action: operation.into(),
+                    ticket: valid.then(|| "ticket".into()),
+                    minutes: Some(if valid { 15 } else { 61 }),
+                    reason: Some("  maintenance  ".into()),
+                }),
+            )
+            .await
+            .map_err(|e| e.0)?;
+            let flow = session.get::<Flow>("flow").await?;
+            if !valid {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+                assert!(flow.is_none());
+                continue;
+            }
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            let flow = flow.unwrap();
+            assert_eq!(flow.role, ADMIN);
+            let intent = flow.request.unwrap();
+            assert_eq!(intent.uid(), DAILY);
+            match intent {
+                Intent::Request(r) => {
+                    assert_eq!(operation, "request");
+                    assert_eq!(r.minutes, 15);
+                    assert_eq!(r.reason, "maintenance");
+                }
+                Intent::Vote {
+                    approve, ticket, ..
+                } => {
+                    assert_eq!(operation, if approve { "approve" } else { "reject" });
+                    assert_eq!(ticket, "ticket");
+                }
+                Intent::Activate { ticket, .. } => {
+                    assert_eq!(operation, "activate");
+                    assert_eq!(ticket, "ticket");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM grants")
+            .fetch_one(&a.db)
+            .await?,
+        0
+    );
+    Ok(())
+}

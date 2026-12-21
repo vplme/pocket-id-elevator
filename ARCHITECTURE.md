@@ -4,7 +4,9 @@ Elevator runs as a single Rust process. Axum serves HTML forms rendered with Ask
 
 ## Sign-in and step-up
 
-Elevator uses two Pocket ID clients. The interactive OIDC client signs users in. The service client uses client credentials to read the directory, change admin rights, manage groups and revoke sessions. Its credentials stay on the server.
+Elevator uses two Pocket ID clients. In the demo, **Elevator** (`elevator-web`) signs users in through OpenID Connect. **Elevator Service** (`elevator-service`) acts as itself to read the directory, change admin rights, manage groups and revoke sessions. This lets the worker remove expired privileges even after the user signs out.
+
+The service uses the [OAuth 2.0 client credentials grant](https://pocket-id.org/docs/api#use-oauth-for-a-service). It authenticates to `POST {ISSUER}/api/oidc/token` with HTTP Basic using `SERVICE_ID` and `SERVICE_SECRET`, requesting `grant_type=client_credentials` and `resource={ISSUER}/api`. It sends the resulting short-lived bearer token to `{ISSUER}/api/admin/` endpoints. The secret and token stay on the server. Only the demo setup and test scripts use the static bootstrap API key.
 
 The browser holds a `__Host-elevator` session cookie with `Secure`, `HttpOnly` and `SameSite=Lax`. Lax lets the browser send the cookie on Pocket ID’s top-level GET redirect to `/callback`, even across sites. The server keeps sessions and pending authentication flows in memory. Restarting clears them.
 
@@ -14,7 +16,7 @@ Roles can instead require a separate WebAuthn passkey for requests, votes and ac
 
 ## From request to grant
 
-1. The dashboard reads the selected role’s policy and current directory membership. External links can open the dashboard or prefill a draft. Dashboard actions require a CSRF-protected POST.
+1. The dashboard reads the selected role’s policy and current directory membership. The optional `display_name` is excluded from serialized approval rules. URLs, grants and audit records use the role key. External links can open the dashboard or prefill a draft. Dashboard actions require a CSRF-protected POST.
 2. The CLI puts the role, duration and reason in a URL fragment. The launcher clears the fragment before sign-in and keeps the draft in tab session storage. The dashboard accepts drafts for five minutes. The user reviews and submits the form.
 3. After step-up, Elevator checks eligibility and duration. Without approval, the request becomes a grant immediately. If the requester is the only possible approver and quorum is one, step-up alone applies.
 4. Otherwise, each vote covers the stored role, duration and reason. Only distinct eligible reviewers other than the requester count. A rejection closes the request. After quorum, the requester must verify again before the original deadline. The grant clock starts on activation.

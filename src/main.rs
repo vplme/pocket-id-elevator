@@ -430,7 +430,8 @@ struct Revoked;
 #[derive(Template)]
 #[template(path = "home.html")]
 struct Home<'a> {
-    roles: Vec<&'a str>,
+    roles: Vec<(&'a str, &'a str)>,
+    selected_label: &'a str,
     selected: &'a str,
     group: &'a str,
     member: bool,
@@ -478,7 +479,13 @@ async fn home(State(a): State<Shared>, s: Session, Query(q): Query<Selection>) -
     Ok(Html(
         Home {
             selected: name,
-            roles: a.policy.roles.iter().map(|(key, _)| key).collect(),
+            selected_label: r.label(name),
+            roles: a
+                .policy
+                .roles
+                .iter()
+                .map(|(key, role)| (key, role.label(key)))
+                .collect(),
             group: r.group().unwrap_or_default(),
             member: u
                 .user_groups

@@ -18,6 +18,8 @@ from urllib.request import (
 
 ID = "https://id.localhost:8443"
 APP = "https://elevator.localhost:8443"
+WEB = "elevator-web"
+SERVICE = "elevator-service"
 CONFIG = Path("/config")
 BOOT = Path("/bootstrap")
 SCOPES = {"users:read", "users:write", "admin-access:write", "groups:read", "groups:write"}
@@ -57,19 +59,45 @@ def api(path, body=None):
     return result
 
 
-def client(name, callback):
+def find_client(client_id):
     try:
-        request("clients/" + name)
+        return api("clients/" + client_id)
     except HTTPError as err:
         if err.code != 404:
             raise
+        return None
+
+
+def client(client_id, label, callback):
+    existing = find_client(client_id)
+    if existing is None:
         request("clients", {
-            "id": name, "name": name.title(), "pkceEnabled": True,
+            "id": client_id, "name": label, "pkceEnabled": True,
             "requiresReauthentication": True, "skipConsent": True,
             "callbackURLs": [callback],
         })
-    if not (CONFIG / name).exists():
-        save(CONFIG / name, api(f"clients/{name}/secrets", {})["secret"])
+    elif existing["name"] != label or existing["callbackURLs"] != [callback]:
+        raise RuntimeError(f"Unexpected demo client {client_id}")
+    if existing is None or not (CONFIG / client_id).exists():
+        save(CONFIG / client_id, api(f"clients/{client_id}/secrets", {})["secret"])
+
+
+def retire_legacy_client(client_id, callback):
+    secret = CONFIG / client_id
+    if not secret.exists():
+        return
+    existing = find_client(client_id)
+    if existing:
+        if existing["name"] != client_id.title() or existing["callbackURLs"] != [callback]:
+            raise RuntimeError(f"Refusing to replace customized client {client_id}")
+        request("clients/" + client_id, method="DELETE")
+    secret.unlink()
+
+
+def ensure_launch_url():
+    web = api("clients/" + WEB)
+    if not web.get("launchURL") and web["callbackURLs"] == [APP + "/callback"]:
+        request("clients/" + WEB, {**web, "launchURL": APP}, "PUT")
 
 
 def client_logo(name):
@@ -109,14 +137,19 @@ def seed():
                 groups[name] = api("user-groups", {"name": name, "friendlyName": label})["id"]
         request(f"users/{users['daily']['id']}/user-groups",
                 {"userGroupIds": [groups["elevate-pocket-id-admin"]]}, "PUT")
-        client("interactive", APP + "/callback")
-        client("elevator", APP + "/unused")
+        save(CONFIG / "root-id", users["rootuser"]["id"])
+    if not (CONFIG / "clients-ready").exists():
+        client(WEB, "Elevator", APP + "/callback")
+        client(SERVICE, "Elevator Service", APP + "/unused")
         ids = [p["id"] for p in api(RESOURCE)["permissions"] if p["key"] in SCOPES]
         if len(ids) != len(SCOPES):
             raise RuntimeError("Pocket ID permissions unavailable")
-        request(RESOURCE + "/clients/elevator", {"clientAccess": True, "clientPermissionIds": ids}, "PUT")
-        save(CONFIG / "root-id", users["rootuser"]["id"])
-    for name in ("interactive", "elevator"):
+        request(RESOURCE + "/clients/" + SERVICE, {"clientAccess": True, "clientPermissionIds": ids}, "PUT")
+        retire_legacy_client("interactive", APP + "/callback")
+        retire_legacy_client("elevator", APP + "/unused")
+        save(CONFIG / "clients-ready", "1")
+    ensure_launch_url()
+    for name in (WEB, SERVICE):
         client_logo(name)
     root = (CONFIG / "root-id").read_text()
     if not api("users/" + root)["isAdmin"]:
@@ -153,7 +186,7 @@ def smoke():
         with http.open(APP + icon["src"], timeout=5) as response:
             assert response.headers.get_content_type() == icon["type"]
             assert response.read(8) == b"\x89PNG\r\n\x1a\n"
-    for name in ("interactive", "elevator"):
+    for name in (WEB, SERVICE):
         with http.open(f"{ID}/api/clients/{name}/logo?light=true", timeout=5) as response:
             assert response.headers.get_content_maintype() == "image"
     for role in ["pocket-id-admin", "library"]:
@@ -165,7 +198,7 @@ def smoke():
             assert target._replace(query="").geturl() == metadata["authorization_endpoint"]
             params = parse_qs(target.query)
             assert params["redirect_uri"] == [APP + "/callback"]
-            assert params["client_id"] == ["interactive"]
+            assert params["client_id"] == [WEB]
             assert params["code_challenge_method"] == ["S256"]
             assert params["nonce"] and params["state"]
             assert "__Host-elevator=" in err.headers["Set-Cookie"]

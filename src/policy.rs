@@ -36,7 +36,10 @@ pub fn valid_name(name: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
 }
-config!(Role {target:Target,pub eligible:Eligible,pub duration:Limits,pub step_up:Step,pub approval:Option<Approval>});
+config!(Role {
+    #[serde(skip_serializing)]
+    display_name: Option<String>,
+    target:Target,pub eligible:Eligible,pub duration:Limits,pub step_up:Step,pub approval:Option<Approval>});
 config!(Approval {pub approvers:Eligible,pub quorum:usize,#[serde(with="humantime_serde")]pub timeout:Duration});
 
 #[derive(Deserialize, Serialize)]
@@ -163,6 +166,14 @@ impl Reset {
     }
 }
 impl Role {
+    pub fn label<'a>(&'a self, key: &'a str) -> &'a str {
+        self.display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(key)
+    }
+
     pub fn group(&self) -> Option<&str> {
         match &self.target {
             Target::Admin {} => None,

@@ -1,16 +1,37 @@
-permanent_admins: ["@ROOT@"]
+permanent_admins:
+  - "@ROOT@"
+
 roles:
   pocket-id-admin:
-    target: { kind: pocket-id-admin }
-    eligible: { groups: [elevate-pocket-id-admin] }
-    duration: { default: 15m, max: 60m }
-    step_up: { method: pocket-id-passkey, max_age: 5m }
+    display_name: Pocket ID Admin
+    target:
+      kind: pocket-id-admin
+    eligible:
+      groups:
+        - elevate-pocket-id-admin
+    duration:
+      default: 15m
+      max: 60m
+    step_up:
+      method: pocket-id-passkey
+      max_age: 5m
+
   library:
-    target: { kind: group, group: librarians }
-    eligible: { groups: [elevate-pocket-id-admin] }
-    duration: { default: 30m, max: 3h }
-    step_up: { method: separate-passkey, max_age: 5m }
+    target:
+      kind: group
+      group: librarians
+    eligible:
+      groups:
+        - elevate-pocket-id-admin
+    duration:
+      default: 30m
+      max: 3h
+    step_up:
+      method: separate-passkey
+      max_age: 5m
     approval:
-      approvers: { users: ["@ROOT@"] }
+      approvers:
+        users:
+          - "@ROOT@"
       quorum: 1
       timeout: 15m

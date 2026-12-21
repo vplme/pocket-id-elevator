@@ -9,7 +9,9 @@ demo/open.sh daily
 
 The demo registers two clients in Pocket ID. **Elevator** (`elevator-web`) handles browser sign-in and links to [Elevator](https://elevator.localhost:8443) from Pocket ID. **Elevator Service** (`elevator-service`) uses the OAuth 2.0 client credentials grant to call the Pocket ID API. Only the service client receives admin API permissions.
 
-When upgrading an existing demo, the seed script replaces the original `interactive` and `elevator` registrations and their secrets. It preserves accounts, passkeys and group memberships.
+If your disposable demo predates SQLx migration tracking, reset it first with `docker compose down -v`, then run the startup command above. This erases all demo server data, including accounts, keys, grants and audit history. Do not use this command on a real installation.
+
+When upgrading an existing demo with SQLx migration tracking, the seed script replaces the original `interactive` and `elevator` registrations and their secrets. It preserves accounts, passkeys and group memberships.
 
 The launcher opens a one-time Pocket ID sign-in in a dedicated Chrome profile. Sign in, register a **demo** passkey, then open [Elevator](https://elevator.localhost:8443) in that same profile. Choose **Pocket ID Admin**, enter a reason and verify with Pocket ID. Check the change in [Pocket ID](https://id.localhost:8443), then click **End now** in Elevator.
 

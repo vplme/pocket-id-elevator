@@ -40,7 +40,7 @@ Use one replica, persistent SQLite storage writable by UID 65532 and consistent 
 
 Before upgrading, stop Elevator and take a consistent snapshot. For example, from the database directory run `sqlite3 elevator.db ".backup 'elevator-before-upgrade.db'"` with a fresh destination name. Keep the backup outside the live volume and protect it like the database. Allow free space for table copies and the transaction journal.
 
-Startup upgrades unversioned and supported older databases to schema version 8 in one transaction. Invalid legacy records can prevent startup. Check the reported migration and inspect a copy before correcting data. To roll back, stop Elevator and restore the matching pre-upgrade backup into a clean directory. Check `PRAGMA integrity_check` for `ok` and `PRAGMA foreign_key_check` for no rows. Review grants, requests and passkeys against changes since the backup before restarting.
+Startup applies pending SQLx migrations, one transaction per migration, and validates previously applied migration checksums. Databases created with the former custom migration runner are not supported; recreate disposable demo installations with a fresh database. Do not delete a database that contains real grants, passkeys or audit history. If a migration fails, inspect a copy before correcting data. To roll back, stop Elevator and restore the matching pre-upgrade backup into a clean directory. Check `PRAGMA integrity_check` for `ok` and `PRAGMA foreign_key_check` for no rows. Review grants, requests and passkeys against changes since the backup before restarting.
 
 Audit and grant history have no automatic retention limit. Monitor volume usage and define a retention period for your deployment. Keep invalidation and applied reset records when archiving history.
 
@@ -82,9 +82,9 @@ Future entries and entries 24 hours old or older are ignored. SQLite records app
 
 Changes to the role or permanent admin list close pending and approved requests on restart. Submit a new request under the revised rules. Restarting with identical policy preserves open requests until their deadline.
 
-### Group roles and v3 upgrades
+### Group roles
 
-Back up SQLite before the first v3 start. The automatic migration assigns older grants and requests to `pocket-id-admin`. Keep that role and the permanent admin list configured. Adding roles changes the policy and closes open approval requests. Restore the backup before rolling back to v2.
+Keep the permanent admin list configured. Adding roles changes the policy and closes open approval requests.
 
 1. Create a dedicated empty target group in Pocket ID. Avoid LDAP-managed groups. Give the service client Groups Read and Groups Write (`groups:read` and `groups:write`) in addition to its existing scopes.
 2. Uncomment the `library` example under `roles`, customize group names and restart. Use a distinct target for each role. No target may also be an eligibility or approval group, even for another role. Group names use the Pocket ID name field. Role keys accept letters, digits, dots, underscores and hyphens.

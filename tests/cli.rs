@@ -72,3 +72,28 @@ fn print_url_validates_the_origin_and_encodes_the_draft() {
         }
     }
 }
+
+#[test]
+fn server_rejects_insecure_origins_before_discovery() {
+    for (args, issuer, origin) in [
+        (
+            &["check-admins"][..],
+            "http://id.invalid",
+            "https://app.invalid",
+        ),
+        (&[][..], "https://id.invalid", "http://app.invalid"),
+    ] {
+        let output = Command::new(SERVER)
+            .args(args)
+            .env("POLICY", "policy.example.yaml")
+            .env("ISSUER", issuer)
+            .env("ORIGIN", origin)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("HTTPS origin without trailing slash required")
+        );
+    }
+}

@@ -13,7 +13,7 @@ demo/open.sh daily
 
 The launcher opens a one-time Pocket ID sign-in in a dedicated Chrome profile. Sign in, register a **demo** passkey, then open [Elevator](https://elevator.localhost:8443) in that same profile. Choose **Pocket ID Admin**, enter a reason and verify with Pocket ID. Check the change in [Pocket ID](https://id.localhost:8443), then click **End now** in Elevator.
 
-See the [demo guide](DEMO.md) for approvals, credentials and cleanup. Keep the demo local and separate from real directories.
+For demos created before SQLx migration tracking was introduced, follow the reset instructions in the [demo guide](DEMO.md) before starting. See that guide for approvals, credentials and cleanup. Keep the demo local and separate from real directories.
 
 ## Install with Pocket ID v3
 

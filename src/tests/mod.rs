@@ -1,5 +1,6 @@
 use super::*;
 const CONFIG: &str = include_str!("../../policy.example.yaml");
+const PICTURE: &str = "https://id.example.org/avatar.png";
 const GROUP_ROLE: &str = "  library:
     target: { kind: group, group: librarians }
     eligible: { groups: [readers] }
@@ -44,6 +45,7 @@ async fn signed_in(id: &str) -> Result<Session> {
             id: id.into(),
             csrf: "csrf".into(),
             issued: now(),
+            picture: Some(PICTURE.into()),
         },
     )
     .await?;

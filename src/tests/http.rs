@@ -41,6 +41,12 @@ async fn login_requires_fresh_authentication_and_a_bound_callback() -> Result<()
         .collect::<std::collections::HashMap<_, _>>();
     assert_eq!(params["prompt"], "login");
     assert_eq!(params["max_age"], "300");
+    assert_eq!(params["scope"], "openid profile");
+    assert!(
+        login.headers()["content-security-policy"]
+            .to_str()?
+            .contains("img-src 'self' https://id.example.org;")
+    );
     assert_eq!(params["code_challenge_method"], "S256");
     for key in ["state", "nonce", "code_challenge"] {
         assert!(!params[key].is_empty());
@@ -155,6 +161,7 @@ async fn dashboard_limits_policy_details_to_permanent_admins() -> Result<()> {
         let body = axum::body::to_bytes(response.into_body(), 65536).await?;
         let html = std::str::from_utf8(&body)?;
         assert!(html.contains("Effective policy"));
+        assert!(html.contains(&format!("<img src=\"{PICTURE}\"")));
         assert_eq!(html.contains("Permanent administrators"), uid != DAILY);
         assert_eq!(html.contains("Request temporary access"), uid == DAILY);
     }

@@ -1,7 +1,7 @@
 {% include "head.html" %}
 <title>Admin access · Pocket ID</title>
 
-<header><div>{% include "brand.html" %}<form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><span class="account"><span class="avatar" aria-hidden="true">{{name.chars().next().unwrap_or('?')}}</span>{{name}}</span> <button class="quiet" name="action" value="logout">Sign out</button></form></div></header>
+<header><div>{% include "brand.html" %}<form method="post"><input type="hidden" name="csrf" value="{{csrf}}"><span class="account"><span class="avatar" aria-hidden="true">{{name.chars().next().unwrap_or('?')}}{% if let Some(url) = picture %}<img src="{{url}}" alt="">{% endif %}</span>{{name}}</span> <button class="quiet" name="action" value="logout">Sign out</button></form></div></header>
 <main class="dashboard">
 {% if roles.len()>1 %}<nav aria-label="Roles">{% for (name, label) in roles %}<a href="/?role={{name}}" {% if *name==selected %}aria-current="page"{% endif %}>{{label}}</a>{% endfor %}</nav>{% endif %}
 <div class="hero">

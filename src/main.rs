@@ -98,6 +98,7 @@ struct Identity {
     id: String,
     csrf: String,
     issued: i64,
+    picture: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Request {
@@ -203,6 +204,7 @@ impl App {
                 CsrfToken::new_random,
                 Nonce::new_random,
             )
+            .add_scope(Scope::new("profile".into()))
             .add_prompt(CoreAuthPrompt::Login)
             .set_max_age(role.step_up.max_age)
             .set_pkce_challenge(challenge)
@@ -250,6 +252,10 @@ async fn callback(State(a): State<Shared>, s: Session, Query(c): Query<Callback>
         .context("missing token")?
         .claims(&client.id_token_verifier(), &Nonce::new(f.nonce))?;
     let id = claims.subject().as_str().to_owned();
+    let picture = claims
+        .picture()
+        .and_then(|p| p.get(None))
+        .map(|p| p.as_str().to_owned());
     let auth = claims
         .auth_time()
         .context("auth_time required")?
@@ -291,6 +297,7 @@ async fn callback(State(a): State<Shared>, s: Session, Query(c): Query<Callback>
             id,
             csrf: random(),
             issued: f.started,
+            picture,
         },
     )
     .await?;
@@ -489,6 +496,7 @@ struct Home<'a> {
     group: &'a str,
     member: bool,
     name: &'a str,
+    picture: Option<String>,
     csrf: String,
     allowed: bool,
     active: String,
@@ -567,6 +575,7 @@ async fn home(
                 .collect::<Vec<_>>()
                 .join(", "),
             name: &u.username,
+            picture: i.picture,
             csrf: i.csrf,
             allowed: r.allows(u) && (name != ADMIN || !permanent),
             active,
@@ -851,7 +860,7 @@ fn routers(a: Shared) -> Result<(Router, Router)> {
         .layer(tower_http::limit::RequestBodyLimitLayer::new(16384))
         .with_state(a.clone());
     let csp = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self' {}; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' {0}; manifest-src 'self'; form-action 'self' {0}; frame-ancestors 'none'; base-uri 'none'",
         a.issuer
     );
     for (key, value) in [

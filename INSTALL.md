@@ -32,6 +32,8 @@ After creating the client, check its settings.
 - **Client secret** — copy to `CLIENT_SECRET`. If none was generated, select **Generate a client secret**.
 - Leave Pocket ID admin API permissions unassigned.
 
+Elevator requests the `openid` and `profile` scopes. It uses the `profile` scope's `picture` claim for the account avatar and shows the username initial without it.
+
 Require passkey authentication in Pocket ID. Verify that each OIDC subject matches the user's Pocket ID UUID.
 
 ## 3. Create the service client

@@ -51,4 +51,6 @@ The monitor cannot see changes between polls. Adjacent grants can trigger an ale
 
 See [Installation](INSTALL.md) for deployment and configuration and [Contributing](CONTRIBUTING.md) for testing.
 
+Sign-in requests the `profile` scope and keeps the ID token's standard `picture` claim in the session for the account avatar. The browser loads it directly, and the content security policy allows images only from Elevator and the issuer. The username initial shows if the claim is missing or the picture cannot load.
+
 Dashboard directory data can lag by five seconds. Authorization and reconciliation read the directory directly.

@@ -58,12 +58,14 @@ This creates a temporary user, exercises passkey sign-in, promotion, End now and
 | POLICY | Defaults to policy.yaml locally |
 | DATABASE_URL | Defaults to sqlite://elevator.db?mode=rwc locally |
 | BIND | Defaults to 127.0.0.1:8080 locally |
+| INTERNAL_BIND | Health and metrics listener, defaults to 127.0.0.1:9090. Never expose beyond the host. |
 | TRUSTED_CLIENT_IP_HEADER | Optional, e.g. X-Forwarded-For. Set only behind a trusted proxy that overwrites this header and prevents direct access. The last address is used. Missing or invalid values default to the TCP peer, as does leaving this unset. |
 
 Run `cargo run --locked` behind a TLS reverse proxy. Alternatively use a released image, `ghcr.io/vplme/pocket-id-elevator:X.Y.Z` (see [Releases](#releases)), or build with `docker build -t pocket-id-elevator .`, and run with the six required variables exported. `pocket-id-elevator --version` and `elevate --version` print the release version, or the `Cargo.toml` version for local builds.
 
 ```sh
 docker run -d --name elevator --restart unless-stopped \
+  -e INTERNAL_BIND=0.0.0.0:9090 -p 127.0.0.1:9090:9090 \
   -p 127.0.0.1:8080:8080 -v elevator-data:/data \
   -v "$PWD/policy.yaml:/config/policy.yaml:ro" \
   -e ISSUER -e ORIGIN -e CLIENT_ID -e CLIENT_SECRET \
@@ -72,7 +74,7 @@ docker run -d --name elevator --restart unless-stopped \
 
 For a matching Pocket ID client logo, upload [Elevate PNG](design/icons/elevate-512.png) to the client in Pocket ID. The demo sets this logo automatically for both clients when missing.
 
-Use one replica, persistent SQLite storage writable by UID 65532 and consistent backups. Restoring an old database can restore revoked grants. Review grants before restarting. Restrict admin API reachability to trusted systems. Disable callback query logging at the proxy. Rate-limit by source at the proxy in addition to the limits of 60 starts per client and 600 overall per minute, separately for login and actions. Keep port 9090 private on loopback. Monitor /health and /metrics there and independently alert on unexpected long-lived admins.
+Use one replica, persistent SQLite storage writable by UID 65532 and consistent backups. Restoring an old database can restore revoked grants. Review grants before restarting. Restrict admin API reachability to trusted systems. Disable callback query logging at the proxy. Rate-limit by source at the proxy in addition to the limits of 60 starts per client and 600 overall per minute, separately for login and actions. Publish port 9090 only on host loopback and isolate the container network from untrusted peers. Monitor /health and /metrics there and independently alert on unexpected long-lived admins.
 
 ### SQLite upgrades and backups
 

@@ -723,6 +723,13 @@ fn asset(mime: &'static str, data: &'static [u8]) -> axum::routing::MethodRouter
     get(move || async move { ([("content-type", mime)], data) })
 }
 
+fn internal_bind(value: Option<&str>, test: bool) -> &str {
+    if test {
+        "127.0.0.1:0"
+    } else {
+        value.unwrap_or("127.0.0.1:9090")
+    }
+}
 async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -871,11 +878,10 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         .with_state(a);
     let public =
         tokio::net::TcpListener::bind(env::var("BIND").unwrap_or("127.0.0.1:8080".into())).await?;
-    let local = tokio::net::TcpListener::bind(if cfg!(test) {
-        "127.0.0.1:0"
-    } else {
-        "127.0.0.1:9090"
-    })
+    let local = tokio::net::TcpListener::bind(internal_bind(
+        env::var("INTERNAL_BIND").ok().as_deref(),
+        cfg!(test),
+    ))
     .await?;
     tokio::try_join!(
         axum::serve(

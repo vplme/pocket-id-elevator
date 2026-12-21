@@ -790,6 +790,26 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
             }
         }
     });
+    let (web, internal) = routers(a)?;
+    let public =
+        tokio::net::TcpListener::bind(env::var("BIND").unwrap_or("127.0.0.1:8080".into())).await?;
+    let local = tokio::net::TcpListener::bind(internal_bind(
+        env::var("INTERNAL_BIND").ok().as_deref(),
+        cfg!(test),
+    ))
+    .await?;
+    tokio::try_join!(
+        axum::serve(
+            public,
+            web.into_make_service_with_connect_info::<SocketAddr>()
+        )
+        .into_future(),
+        axum::serve(local, internal).into_future()
+    )?;
+    Ok(())
+}
+
+fn routers(a: Shared) -> Result<(Router, Router)> {
     let sessions = SessionManagerLayer::new(sessions::Sessions::default())
         .with_name("__Host-elevator")
         .with_secure(true)
@@ -887,22 +907,7 @@ async fn serve(policy: Policy, issuer: String, origin: String) -> Result<()> {
         .route("/health", get(health))
         .route("/metrics", get(metrics))
         .with_state(a);
-    let public =
-        tokio::net::TcpListener::bind(env::var("BIND").unwrap_or("127.0.0.1:8080".into())).await?;
-    let local = tokio::net::TcpListener::bind(internal_bind(
-        env::var("INTERNAL_BIND").ok().as_deref(),
-        cfg!(test),
-    ))
-    .await?;
-    tokio::try_join!(
-        axum::serve(
-            public,
-            web.into_make_service_with_connect_info::<SocketAddr>()
-        )
-        .into_future(),
-        axum::serve(local, internal).into_future()
-    )?;
-    Ok(())
+    Ok((web, internal))
 }
 
 #[cfg(test)]

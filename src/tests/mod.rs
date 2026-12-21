@@ -77,3 +77,22 @@ mod integration;
 mod migrations;
 mod passkeys;
 mod policy;
+
+const DAILY: &str = "22222222-2222-4222-8222-222222222222";
+
+async fn directory_app() -> Result<App> {
+    use serde_json::json;
+    let directory = Router::new()
+        .route("/api/oidc/token", axum::routing::post(|| async {
+            axum::Json(json!({"access_token":"test"}))
+        }))
+        .route("/api/admin/users", get(|| async {
+            axum::Json(json!({
+                "data":[
+                    {"id":"11111111-1111-4111-8111-111111111111","username":"breakglass","isAdmin":true,"disabled":false},
+                    {"id":DAILY,"username":"daily","isAdmin":false,"disabled":false,"userGroups":[{"name":"elevate-pocket-id-admin"}]}
+                ],"pagination":{"totalItems":2,"totalPages":1}
+            }))
+        }));
+    mock_app(http::listen(directory).await?).await
+}

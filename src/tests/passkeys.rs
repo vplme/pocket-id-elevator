@@ -143,3 +143,48 @@ async fn passkey_finish_checks() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn first_key_requires_eligibility_and_recent_login() -> Result<()> {
+    use serde_json::json;
+    let uid = DAILY;
+    let mut app = directory_app().await?;
+    app.callback = RedirectUrl::new("https://elevator.example.org/callback".into())?;
+    app.policy = yaml_serde::from_str(&CONFIG.replace("pocket-id-passkey", "separate-passkey"))?;
+    let a = Arc::new(app);
+    for (id, age) in [("unknown", 0), (uid, 300), (uid, 0)] {
+        let session = signed_in(id).await?;
+        let mut identity = a.identity(&session).await?.unwrap();
+        identity.issued -= age;
+        session.insert("identity", &identity).await?;
+        let response = keys::begin(&a, ADMIN, &session, &identity, None, None, true)
+            .await
+            .map_err(|e| e.0)?;
+        let ceremony = session.get::<serde_json::Value>("ceremony").await?;
+        if id != uid || age != 0 {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert!(ceremony.is_none());
+            continue;
+        }
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 65536).await?;
+        assert!(std::str::from_utf8(&body)?.contains("cross-platform"));
+        let nonce = ceremony.unwrap()["nonce"].as_str().unwrap().to_owned();
+        sqlx::query("UPDATE challenges SET expires=unixepoch() WHERE id=?")
+            .bind(nonce)
+            .execute(&a.db)
+            .await?;
+        let answer = serde_json::from_value(json!({"csrf":"csrf","response":"{}"}))?;
+        let denied = keys::finish(State(a.clone()), session, Form(answer))
+            .await
+            .map_err(|e| e.0)?;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM passkeys")
+                .fetch_one(&a.db)
+                .await?,
+            0
+        );
+    }
+    Ok(())
+}

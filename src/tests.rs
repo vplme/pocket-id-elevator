@@ -985,8 +985,17 @@ async fn panic_token_failure() -> Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let a = Arc::new(mock_app(format!("http://{}", listener.local_addr()?)).await?);
     tokio::spawn(axum::serve(listener, Router::new()).into_future());
+    let other = signed_in("daily").await?;
+    assert_eq!(
+        post_action(a.clone(), other.clone(), "wrong")
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(a.identity(&other).await?.is_some());
     let response = post_action(a.clone(), signed_in("daily").await?, "csrf").await?;
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(a.identity(&other).await?.is_none());
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM audit WHERE kind='sessions' AND event='Change failed'"
@@ -1002,4 +1011,199 @@ fn internal_listener() {
     assert_eq!(internal_bind(None, false), "127.0.0.1:9090");
     assert_eq!(internal_bind(Some("0.0.0.0:9090"), false), "0.0.0.0:9090");
     assert_eq!(internal_bind(Some("0.0.0.0:9090"), true), "127.0.0.1:0");
+}
+#[tokio::test]
+async fn callback_checks() -> Result<()> {
+    use serde_json::json;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let issuer = format!("http://{}", listener.local_addr()?);
+    let mut app = mock_app(issuer.clone()).await?;
+    app.provider = app
+        .provider
+        .set_token_endpoint(Some(TokenUrl::new(format!("{issuer}/token"))?))
+        .set_id_token_signing_alg_values_supported(vec![CoreJwsSigningAlgorithm::HmacSha256]);
+    let client = app.client.clone();
+    let secret = app.password.clone();
+    let routes=Router::new().route("/token",axum::routing::post(move|Form(fields):Form<std::collections::HashMap<String,String>>|async move{
+ let code=fields["code"].as_str();
+ let at=now();
+ let claims:CoreIdTokenClaims=serde_json::from_value(json!({"iss":issuer,"aud":[client],"sub":if code=="other"{"other"}else{"daily"},"iat":at,"exp":at+300,"auth_time":at+match code{"old"=>-600,"future"=>600,_=>0},"nonce":if code=="nonce"{"wrong"}else{"nonce"}})).unwrap();
+ let token=CoreIdToken::new(claims,&CoreHmacKey::new(secret),CoreJwsSigningAlgorithm::HmacSha256,None,None).unwrap();
+ axum::Json(json!({"access_token":"test","token_type":"Bearer","id_token":token.to_string()}))
+ }));
+    tokio::spawn(axum::serve(listener, routes).into_future());
+    let a = Arc::new(app);
+    for code in ["state", "nonce", "other", "old", "future", "valid"] {
+        let s = signed_in("daily").await?;
+        s.insert(
+            "flow",
+            Flow {
+                role: ADMIN.into(),
+                state: "state".into(),
+                nonce: "nonce".into(),
+                verifier: random(),
+                started: now(),
+                request: (code == "other").then(|| {
+                    Intent::Request(Request {
+                        uid: "daily".into(),
+                        minutes: 15,
+                        reason: "test".into(),
+                    })
+                }),
+            },
+        )
+        .await?;
+        let run = || {
+            callback(
+                State(a.clone()),
+                s.clone(),
+                Query(Callback {
+                    state: if code == "state" { "wrong" } else { "state" }.into(),
+                    code: code.into(),
+                }),
+            )
+        };
+        let result = run().await.map_err(|e| e.0);
+        if code == "nonce" {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .to_lowercase()
+                    .contains("nonce")
+            );
+            continue;
+        }
+        let status = result?.status();
+        if code == "valid" {
+            assert!(status.is_redirection());
+            assert_eq!(
+                run().await.map_err(|e| e.0)?.status(),
+                StatusCode::FORBIDDEN
+            );
+        } else {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{code}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_patch_preserves_health() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let a = mock_app(format!("http://{}", listener.local_addr()?)).await?;
+    let routes=Router::new()
+ .route("/api/oidc/token",axum::routing::post(||async{axum::Json(serde_json::json!({"access_token":"test"}))}))
+ .route("/api/admin/users",get(||async{r#"{"data":[{"id":"11111111-1111-4111-8111-111111111111","username":"breakglass","isAdmin":true,"disabled":false},{"id":"daily","username":"daily","isAdmin":true,"disabled":false}],"pagination":{"totalPages":1,"totalItems":2}}"#}))
+ .route("/api/admin/users/{id}",axum::routing::patch(||async{StatusCode::BAD_GATEWAY}));
+    tokio::spawn(axum::serve(listener, routes).into_future());
+    a.last.store(42, Ordering::Relaxed);
+    assert!(a.reconcile().await.is_err());
+    assert_eq!(a.last.load(Ordering::Relaxed), 42);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit WHERE event='Change failed' AND kind='admin'"
+        )
+        .fetch_one(&a.db)
+        .await?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn passkey_finish_checks() -> Result<()> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as b64};
+    use openssl::{
+        bn::BigNumContext,
+        ec::{EcGroup, EcKey, PointConversionForm},
+        hash::MessageDigest,
+        nid::Nid,
+        pkey::PKey,
+        sha::sha256,
+        sign::Signer,
+    };
+    use serde_json::json;
+    let mut app = mock_app("https://elevator.example.org".into()).await?;
+    app.policy = yaml_serde::from_str(&CONFIG.replace("pocket-id-passkey", "separate-passkey"))?;
+    let a = Arc::new(app);
+    let s = signed_in("daily").await?;
+    let i = a.identity(&s).await?.unwrap();
+    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+    let key = EcKey::generate(&group)?;
+    let mut ctx = BigNumContext::new()?;
+    let point = key
+        .public_key()
+        .to_bytes(&group, PointConversionForm::UNCOMPRESSED, &mut ctx)?;
+    let signing_key = PKey::from_ec_key(key)?;
+    let data = json!({"cred":{"cred_id":"AQID","cred":{"type_":"ES256","key":{"EC_EC2":{"curve":"SECP256R1","x":point[1..33],"y":point[33..]}}},"counter":0,"user_verified":true,"backup_eligible":false,"backup_state":false,"registration_policy":"required","extensions":{},"attestation":{"data":"None","metadata":"None"},"attestation_format":"None"}});
+    sqlx::query(
+        "INSERT INTO passkeys(id,uid,label,credential,data) VALUES('one','daily','Test','first',?)",
+    )
+    .bind(data.to_string())
+    .execute(&a.db)
+    .await?;
+    for changed in [true, false] {
+        let prompt = keys::begin(&a, ADMIN, &s, &i, None, Some("one".into()), false)
+            .await
+            .map_err(|e| e.0)?;
+        assert_eq!(prompt.status(), StatusCode::OK);
+        let ceremony = s.get::<serde_json::Value>("ceremony").await?.unwrap();
+        let challenge = &ceremony["step"]["Verify"][0]["ast"]["challenge"];
+        assert!(challenge.is_string());
+        let client=json!({"type":"webauthn.get","origin":"https://elevator.example.org","challenge":challenge}).to_string();
+        let mut auth = sha256(b"elevator.example.org").to_vec();
+        auth.extend([5, 0, 0, 0, 1]);
+        let mut signer = Signer::new(MessageDigest::sha256(), &signing_key)?;
+        signer.update(&auth)?;
+        signer.update(&sha256(client.as_bytes()))?;
+        let response=json!({"id":"AQID","rawId":"AQID","type":"public-key","response":{"authenticatorData":b64.encode(auth),"clientDataJSON":b64.encode(client),"signature":b64.encode(signer.sign_to_vec()?)}}).to_string();
+        let finish = |csrf: &str| {
+            keys::finish(
+                State(a.clone()),
+                s.clone(),
+                Form(serde_json::from_value(json!({"csrf":csrf,"response":response})).unwrap()),
+            )
+        };
+        assert_eq!(
+            finish("wrong").await.map_err(|e| e.0)?.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert!(s.get::<serde_json::Value>("ceremony").await?.is_some());
+        if changed {
+            let mut second = data.clone();
+            second["cred"]["cred_id"] = json!("BAUG");
+            sqlx::query("INSERT INTO passkeys(id,uid,label,credential,data) VALUES('two','daily','Test2','second',?)").bind(second.to_string()).execute(&a.db).await?;
+        }
+        assert_eq!(
+            finish("csrf").await.map_err(|e| e.0)?.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM challenges")
+                .fetch_one(&a.db)
+                .await?,
+            0
+        );
+        // Match the current key set on replay so only the consumed challenge blocks it.
+        let mut replay = ceremony;
+        if changed {
+            replay["ids"] = json!(["one", "two"]);
+        }
+        s.insert("ceremony", replay).await?;
+        assert_eq!(
+            finish("csrf").await.map_err(|e| e.0)?.status(),
+            StatusCode::FORBIDDEN
+        );
+        sqlx::query("DELETE FROM passkeys WHERE id='two'")
+            .execute(&a.db)
+            .await?;
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM passkeys")
+                .fetch_one(&a.db)
+                .await?,
+            1
+        );
+    }
+    Ok(())
 }

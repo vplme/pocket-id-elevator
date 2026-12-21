@@ -21,10 +21,10 @@ fn strict_policy() {
     assert_eq!(p.roles.admin.minutes().collect::<Vec<_>>(), [15, 30, 60]);
     for bad in [
         CONFIG.replace("60m", "2h"),
-        CONFIG.replace("5m }", "0s }"),
+        CONFIG.replace("max_age: 5m", "max_age: 0s"),
         CONFIG.replace("pocket-id-passkey", "totp"),
-        CONFIG.replace("users: []", "approval: {}"),
-        CONFIG.replace("\"11111111-1111-4111-8111-111111111111\"", ""),
+        CONFIG.replace("eligible:", "eligible:\n      approval: {}"),
+        CONFIG.replace("  - \"11111111-1111-4111-8111-111111111111\"", "  []"),
     ] {
         assert!(yaml_serde::from_str::<Policy>(&bad).map_or(true, |p| p.validate().is_err()));
     }

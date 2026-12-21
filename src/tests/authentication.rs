@@ -39,7 +39,7 @@ async fn callback_checks() -> Result<()> {
     let routes=Router::new().route("/token",axum::routing::post(move|Form(fields):Form<std::collections::HashMap<String,String>>|async move{
  let code=fields["code"].as_str();
  let at=now();
- let claims:CoreIdTokenClaims=serde_json::from_value(json!({"iss":issuer,"aud":[client],"sub":if code=="other"{"other"}else{"daily"},"iat":at,"exp":at+300,"auth_time":at+match code{"old"=>-600,"future"=>600,_=>0},"nonce":if code=="nonce"{"wrong"}else{"nonce"}})).unwrap();
+ let claims:CoreIdTokenClaims=serde_json::from_value(json!({"iss":issuer,"aud":[client],"sub":if code=="other"{"other"}else{"daily"},"iat":at,"exp":at+300,"auth_time":at+match code{"old"=>-600,"future"=>600,_=>0},"picture":"https://id.example.org/new.png","nonce":if code=="nonce"{"wrong"}else{"nonce"}})).unwrap();
  let token=CoreIdToken::new(claims,&CoreHmacKey::new(secret),CoreJwsSigningAlgorithm::HmacSha256,None,None).unwrap();
  axum::Json(json!({"access_token":"test","token_type":"Bearer","id_token":token.to_string()}))
  }));
@@ -89,6 +89,11 @@ async fn callback_checks() -> Result<()> {
         let status = result?.status();
         if code == "valid" {
             assert!(status.is_redirection());
+            let identity = s.get::<Identity>("identity").await?.unwrap();
+            assert_eq!(
+                identity.picture.as_deref(),
+                Some("https://id.example.org/new.png")
+            );
             assert_eq!(
                 run().await.map_err(|e| e.0)?.status(),
                 StatusCode::FORBIDDEN

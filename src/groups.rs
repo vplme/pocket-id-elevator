@@ -131,10 +131,7 @@ pub async fn configure(a: &App) -> Result<()> {
             .id;
         ensure!(matches.next().is_none(), "ambiguous group {name}");
         let group = detail(a, &token, id, name).await?;
-        if !previous
-            .iter()
-            .any(|(key, old, _)| role == key && old == id)
-        {
+        if !previous.iter().any(|(_, old, _)| old == id) {
             ensure!(
                 group.members().is_empty(),
                 "refusing to adopt nonempty group {name}"
@@ -149,7 +146,7 @@ pub async fn configure(a: &App) -> Result<()> {
         {
             continue;
         }
-        if directory.iter().any(|g| g.id == *id) {
+        if !bindings.iter().any(|(_, new, _)| new == id) && directory.iter().any(|g| g.id == *id) {
             let g = detail(a, &token, id, name).await?;
             replace(a, &token, role, &g, BTreeSet::new()).await?;
         }

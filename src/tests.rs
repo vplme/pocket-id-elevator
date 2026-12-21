@@ -52,31 +52,7 @@ async fn lifecycle() -> Result<()> {
 ],"pagination":{"totalPages":1}}"#}))
 .route("/api/admin/users/{id}",axum::routing::patch(move|axum::extract::Path(id):axum::extract::Path<String>,body:String|async move{record.lock().unwrap().push((id,body));StatusCode::NO_CONTENT}));
     tokio::spawn(axum::serve(listener, routes).into_future());
-    let db = connect_db("sqlite::memory:").await?;
-    migrate(&db).await?;
-    let mut a = App {
-        db,
-        issuer: issuer.clone(),
-        policy: yaml_serde::from_str(CONFIG)?,
-        provider: CoreProviderMetadata::new(
-            IssuerUrl::new(issuer.clone())?,
-            AuthUrl::new(issuer.clone())?,
-            JsonWebKeySetUrl::new(issuer.clone())?,
-            vec![],
-            vec![],
-            vec![],
-            EmptyAdditionalProviderMetadata {},
-        ),
-        http: reqwest::Client::new(),
-        callback: RedirectUrl::new(issuer)?,
-        service: random(),
-        secret: random(),
-        client: random(),
-        password: random(),
-        lock: Default::default(),
-        rates: Default::default(),
-        last: AtomicI64::new(0),
-    };
+    let mut a = mock_app(issuer).await?;
     let r = Request {
         uid: "daily".into(),
         minutes: 15,
@@ -801,5 +777,86 @@ async fn pool_configures_each_file_connection() -> Result<()> {
     );
     db.close().await;
     std::fs::remove_file(path)?;
+    Ok(())
+}
+
+async fn mock_app(issuer: String) -> Result<App> {
+    let db = connect_db("sqlite::memory:").await?;
+    migrate(&db).await?;
+    let a = App {
+        db,
+        issuer: issuer.clone(),
+        policy: yaml_serde::from_str(CONFIG)?,
+        provider: CoreProviderMetadata::new(
+            IssuerUrl::new(issuer.clone())?,
+            AuthUrl::new(issuer.clone())?,
+            JsonWebKeySetUrl::new(issuer.clone())?,
+            vec![],
+            vec![],
+            vec![],
+            EmptyAdditionalProviderMetadata {},
+        ),
+        http: reqwest::Client::new(),
+        callback: RedirectUrl::new(issuer)?,
+        service: random(),
+        secret: random(),
+        client: random(),
+        password: random(),
+        lock: Default::default(),
+        rates: Default::default(),
+        last: AtomicI64::new(0),
+    };
+    Ok(a)
+}
+#[tokio::test]
+async fn renamed_group() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let mut a = mock_app(format!("http://{}", listener.local_addr()?)).await?;
+    let id = "11111111-1111-4111-8111-111111111111";
+    let group = serde_json::json!({"id":id,"name":"librarians","users":[{"id":"daily"}]});
+    let list = serde_json::json!({"data":[group],"pagination":{"totalPages":1}});
+    let (send, mut recv) = tokio::sync::mpsc::channel(4);
+    let routes = Router::new()
+        .route(
+            "/api/oidc/token",
+            axum::routing::post(|| async {
+                axum::Json(serde_json::json!({"access_token":"test"}))
+            }),
+        )
+        .route(
+            "/api/admin/user-groups",
+            get(move || async { axum::Json(list) }),
+        )
+        .route(
+            "/api/admin/user-groups/{id}",
+            get(move || async { axum::Json(group) }),
+        )
+        .route(
+            "/api/admin/user-groups/{id}/users",
+            axum::routing::put(
+                move |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                    send.send(body).await.unwrap()
+                },
+            ),
+        );
+    tokio::spawn(axum::serve(listener, routes).into_future());
+    a.policy =
+        yaml_serde::from_str(&format!("{CONFIG}{GROUP_ROLE}").replace("library:", "books:"))?;
+    assert!(groups::configure(&a).await.is_err());
+    sqlx::query("INSERT INTO managed_groups(role,id,name) VALUES('library',?,'librarians')")
+        .bind(id)
+        .execute(&a.db)
+        .await?;
+    sqlx::query("INSERT INTO grants(role,uid,started,ends,reason) VALUES('library','daily',unixepoch(),unixepoch()+900,'test')").execute(&a.db).await?;
+    groups::configure(&a).await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM grants WHERE revoked IS NULL")
+            .fetch_one(&a.db)
+            .await?,
+        0
+    );
+    groups::sync(&a, "test").await?;
+    assert_eq!(recv.try_recv()?, serde_json::json!({"userIds":[]}));
+    assert!(recv.try_recv().is_err());
     Ok(())
 }

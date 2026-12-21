@@ -4,7 +4,21 @@
 
 Use disposable Pocket ID instances for all tests. Run `cargo fmt --check` before committing.
 
-Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. The mock API test binds loopback.
+Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. The HTTP tests bind loopback. Server tests live in `src/tests/`, grouped by domain with shared fixtures in `mod.rs`. The process tests in `tests/cli.rs` run both binaries. Cargo skips the two fixtures that need a disposable Pocket ID instance.
+
+## Coverage and CI
+
+Pull requests and pushes to `main` run the Rust checks, the disposable API integration test and Rust coverage. CI reports coverage by file in the job summary and requires at least 85% line coverage. The nightly run and release checks also run both Chrome scenarios before any release can publish.
+
+To reproduce the coverage check locally, run the following from the repository root.
+
+```sh
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --version 0.9.4 --locked
+cargo llvm-cov --locked --ignore-filename-regex '(^|/)tests/' --fail-under-lines 85
+```
+
+The report excludes test directories and includes inline Rust tests. The Docker and Chrome runs are separate from this measurement.
 
 ## Test the running stack
 

@@ -6,7 +6,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "37 1 * * *"
   workflow_call:
+    inputs:
+      browser:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,3 +28,25 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - name: Test disposable Pocket ID
+        run: python3 test-pocket-id.py
+      - name: Test Chrome with one and two users
+        if: inputs.browser || github.event_name == 'schedule'
+        timeout-minutes: 10
+        run: |
+          npm install --no-save --package-lock=false playwright-core@1.66.1
+          BROWSER_TEST=1 python3 test-pocket-id.py
+          BROWSER_TEST=v2 python3 test-pocket-id.py
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component llvm-tools-preview && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - run: cargo llvm-cov --locked --no-report
+      - name: Require 85% Rust line coverage
+        shell: bash
+        run: |
+          cargo llvm-cov report --ignore-filename-regex '(^|/)tests/' --fail-under-lines 85 | sed 's/^/    /' | tee -a "$GITHUB_STEP_SUMMARY"

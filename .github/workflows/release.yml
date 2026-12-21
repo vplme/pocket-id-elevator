@@ -60,9 +60,11 @@ jobs:
             exit 0
           fi
           version="${tag#v}"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "minor=$(echo "$version" | cut -d. -f1,2)" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "minor=$(echo "$version" | cut -d. -f1,2)"
+          } >> "$GITHUB_OUTPUT"
           echo "Releasing $tag from $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
 
   # The repo's own CI, on the commit about to be released. Its workflow needs
@@ -72,6 +74,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.tag != ''
     uses: ./.github/workflows/ci.yml
+    with:
+      browser: true
 
   publish:
     name: Build and GitHub release

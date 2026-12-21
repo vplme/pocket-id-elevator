@@ -1,13 +1,82 @@
-# Installation and operations
+# Install Pocket ID Elevator
+
+These steps use the English labels in Pocket ID v3.2.0. Replace `https://elevator.example.org` everywhere with your public Elevator origin. Start with a disposable Pocket ID instance.
+
+## 1. Prepare the access policy
 
 **Use a disposable staging instance first.** On startup and every minute, the worker demotes every admin outside the permanent list who lacks a current eligible grant. It also runs after grant changes. It never restores permanent admins. If any listed account is missing, disabled or no longer an admin, reconciliation stops, including expiry. Investigate health failures immediately.
 
-## Setup for an existing Pocket ID instance
+- Test a break-glass admin account with a hardware key.
+- Copy [policy.example.yaml](policy.example.yaml) to `policy.yaml` in your deployment directory.
+- Replace the placeholder under `permanent_admins` with the canonical user UUID of each permanent admin, including the break-glass account.
+- For each role, set `eligible.users` or `eligible.groups` to match your directory. A match in either list grants eligibility.
+- Set `duration.default` to `15m`, `30m` or `60m`, within `duration.max`.
+- Set `step_up.max_age` to a whole number of seconds from 1 to 300. The example uses `5m` (300 seconds).
+- Optionally set `display_name`. It defaults to the role key. Changing it preserves URLs and pending approvals.
+- Review policy changes before applying them. Restart Elevator after changes.
 
-1. Keep a working break-glass admin on a hardware key. Copy [policy.example.yaml](policy.example.yaml) to `policy.yaml`. List **all** permanent admins by canonical user UUID. Each role can set an optional `display_name` such as `Pocket ID Admin`. It defaults to the role key. Changing the label preserves URLs and pending approvals. Eligibility is the union of user IDs and Pocket ID group names. Choose a default of 15, 30 or 60 minutes within the maximum. Set a whole-second freshness limit of 1–300 seconds. Protect policy changes with review and restart after changes.
-2. Create a confidential OIDC client with authorization code flow, PKCE, **Requires re-authentication** and the exact callback `https://elevator.example.org/callback`. Set **Launch URL** to `https://elevator.example.org` so users can open Elevator from Pocket ID. Require passkey authentication in Pocket ID. Ensure OIDC subjects equal Pocket ID user IDs. Keep clocks synchronized.
-3. Create a separate OAuth 2.0 client. Under **APIs → Pocket ID**, grant it access **As itself** using client credentials. Pocket ID v3.2.0 requires Users Read (`users:read`), Users Write (`users:write`) and Admin access (`admin-access:write`). Verify user listing including groups, admin PATCH and DELETE of user sessions in staging. Check any 403 required scopes before adding permissions. Treat the service credential as full administrative access. See the [Pocket ID API guide](https://pocket-id.org/docs/api) and [endpoint reference](https://pocket-id.org/docs/api/endpoints).
-4. Inject the following environment variables from deployment configuration and a secret manager. Keep secrets outside git and the image.
+## 2. Create the sign-in client
+
+In Pocket ID, open **Clients** and select **Add client**. Elevator uses the OIDC authorization code flow.
+
+- **Name** — `Elevator`
+- **Client type** — **Confidential**
+- **Callback URL** — `https://elevator.example.org/callback` (exact match, no wildcard)
+
+After creating the client, check its settings.
+
+- **PKCE** — enable.
+- **Requires re-authentication** — enable.
+- **Launch URL** — `https://elevator.example.org`
+- **Client ID** — copy to `CLIENT_ID`.
+- **Client secret** — copy to `CLIENT_SECRET`. If none was generated, select **Generate a client secret**.
+- Leave Pocket ID admin API permissions unassigned.
+
+Require passkey authentication in Pocket ID. Verify that each OIDC subject matches the user's Pocket ID UUID.
+
+## 3. Create the service client
+
+Select **Clients → Add client** again. Elevator uses this separate OAuth 2.0 client for the client credentials grant. **Protect its secret like a full admin credential.**
+
+- **Name** — `Elevator Service`
+- **Client type** — **Confidential**
+- **Callback URL** — if required, use `https://elevator.example.org/unused` as in the demo. This client never signs users in.
+- **Client ID** — copy to `SERVICE_ID`.
+- **Client secret** — copy to `SERVICE_SECRET`. If needed, select **Generate a client secret**.
+
+Under **APIs → Pocket ID**, choose **As itself**. Leave **On behalf of people** empty. Grant these permissions only to the service client.
+
+- **Users → Read** (`users:read`)
+- **Users → Write** (`users:write`)
+- **Admin access** (`admin-access:write`)
+
+Optionally upload the [Elevate logo](design/icons/elevate-512.png) to both clients.
+
+## 4. Prepare the host and proxy
+
+- Keep the Pocket ID and Elevator clocks synchronized.
+- Run one replica with persistent SQLite storage writable by UID 65532. Ensure that UID can read `policy.yaml`.
+- Restrict admin API access to trusted systems. Isolate the container network from untrusted peers.
+- Terminate HTTPS at the reverse proxy. Forward only the application port (8080).
+- Disable query string logging for `/callback`.
+- Rate-limit requests by source at the proxy. Elevator also limits starts to 60 per client and 600 overall per minute, separately for login and actions.
+- Keep port 9090 on host loopback. Monitor `/health` and `/metrics` and independently alert on unexpected long-lived admins.
+- Plan [consistent backups](#sqlite-upgrades-and-backups). Restoring an old database can restore revoked grants. Review grants before restarting.
+
+[Configure and start Elevator with Docker Compose](README.md#install-with-docker-compose).
+
+## 5. Verify in staging
+
+- Open Elevator from Pocket ID and confirm that sign-in requires a passkey.
+- Verify that the service can list users with their groups.
+- Activate a temporary admin grant for an eligible test user. Confirm the admin change in Pocket ID.
+- Let the grant expire. Verify demotion and session deletion.
+- Confirm that the break-glass account retains admin access.
+- If an API request returns 403, check the required scopes before adding permissions. See the [Pocket ID API guide](https://pocket-id.org/docs/api) and [endpoint reference](https://pocket-id.org/docs/api/endpoints).
+
+## Configuration reference
+
+Keep secrets outside Git and the image. The container sets `BIND`, `POLICY` and `DATABASE_URL` for the ports and mounts in the Compose example.
 
 | Variable | Value |
 |---|---|
@@ -21,6 +90,8 @@
 | INTERNAL_BIND | Health and metrics listener, defaults to 127.0.0.1:9090. Never expose beyond the host. |
 | TRUSTED_CLIENT_IP_HEADER | Optional, e.g. X-Forwarded-For. Set only behind a trusted proxy that overwrites this header and prevents direct access. The last address is used. Missing or invalid values default to the TCP peer, as does leaving this unset. |
 
+## Run without Compose
+
 Run `cargo run --locked` behind a TLS reverse proxy. Alternatively use a released image, `ghcr.io/vplme/pocket-id-elevator:X.Y.Z` (see [Releases](RELEASES.md)), or build with `docker build -t pocket-id-elevator .`, and run with the six required variables exported. `pocket-id-elevator --version` and `elevate --version` print the release version, or the `Cargo.toml` version for local builds.
 
 ```sh
@@ -32,11 +103,7 @@ docker run -d --name elevator --restart unless-stopped \
   -e SERVICE_ID -e SERVICE_SECRET pocket-id-elevator
 ```
 
-For a matching Pocket ID client logo, upload [Elevate PNG](design/icons/elevate-512.png) to the client in Pocket ID. The demo sets this logo automatically for both clients when missing.
-
-Use one replica, persistent SQLite storage writable by UID 65532 and consistent backups. Restoring an old database can restore revoked grants. Review grants before restarting. Restrict admin API reachability to trusted systems. Disable callback query logging at the proxy. Rate-limit by source at the proxy in addition to the limits of 60 starts per client and 600 overall per minute, separately for login and actions. Publish port 9090 only on host loopback and isolate the container network from untrusted peers. Monitor /health and /metrics there and independently alert on unexpected long-lived admins.
-
-### SQLite upgrades and backups
+## SQLite upgrades and backups
 
 Before upgrading, stop Elevator and take a consistent snapshot. For example, from the database directory run `sqlite3 elevator.db ".backup 'elevator-before-upgrade.db'"` with a fresh destination name. Keep the backup outside the live volume and protect it like the database. Allow free space for table copies and the transaction journal.
 

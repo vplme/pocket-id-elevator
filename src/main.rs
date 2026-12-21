@@ -443,13 +443,17 @@ async fn action(
             let sync = a.reconcile().await;
             if panic {
                 s.flush().await?;
-                let response = a
-                    .http
-                    .delete(format!("{}/{}/sessions", a.users_url(), i.id))
-                    .bearer_auth(a.token().await?)
-                    .send()
-                    .await?;
-                if !response.status().is_success() {
+                let result: Result<reqwest::Response> = async {
+                    Ok(a.http
+                        .delete(format!("{}/{}/sessions", a.users_url(), i.id))
+                        .bearer_auth(a.token().await?)
+                        .send()
+                        .await?)
+                }
+                .await;
+                if !result.is_ok_and(|response| response.status().is_success()) {
+                    a.audit(&i.id, "sessions", None, "Change failed", "Panic")
+                        .await?;
                     return Ok((
                         StatusCode::BAD_GATEWAY,
                         "Global sign-out failed. Revoke sessions in Pocket ID.",

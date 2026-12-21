@@ -962,3 +962,38 @@ async fn incomplete_directory() -> Result<()> {
     }
     Ok(())
 }
+async fn post_action(a: Shared, s: Session, csrf: &str) -> Result<Response> {
+    action(
+        ConnectInfo("127.0.0.1:42".parse()?),
+        HeaderMap::new(),
+        State(a),
+        s,
+        Query(Selection { role: None }),
+        Form(Action {
+            action: "panic".into(),
+            csrf: csrf.into(),
+            ticket: None,
+            minutes: None,
+            reason: None,
+        }),
+    )
+    .await
+    .map_err(|e| e.0)
+}
+#[tokio::test]
+async fn panic_token_failure() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let a = Arc::new(mock_app(format!("http://{}", listener.local_addr()?)).await?);
+    tokio::spawn(axum::serve(listener, Router::new()).into_future());
+    let response = post_action(a.clone(), signed_in("daily").await?, "csrf").await?;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit WHERE kind='sessions' AND event='Change failed'"
+        )
+        .fetch_one(&a.db)
+        .await?,
+        1
+    );
+    Ok(())
+}

@@ -61,13 +61,8 @@ impl Policy {
             for u in users.iter().filter(|u| {
                 role.allows(u) && (name != ADMIN || !self.permanent_admins.contains(&u.id))
             }) {
-                if rules.fallback(&u.id) {
-                    tracing::warn!(user=%u.id,"sole approver uses step-up only");
-                } else if rules.voters.contains(&u.id.as_str()) {
-                    ensure!(
-                        rules.voters.len() > rules.quorum,
-                        "quorum unreachable without requester"
-                    );
+                if !rules.reachable(&u.id) {
+                    tracing::error!(role=name,user=%u.id,"quorum unreachable without requester");
                 }
             }
         }
@@ -75,8 +70,8 @@ impl Policy {
     }
 }
 impl Rules<'_> {
-    pub fn fallback(&self, id: &str) -> bool {
-        self.quorum == 1 && self.voters == [id]
+    pub fn reachable(&self, id: &str) -> bool {
+        self.voters.iter().filter(|v| **v != id).count() >= self.quorum
     }
     pub fn can_vote(&self, id: &str, owner: &str) -> bool {
         id != owner && self.voters.contains(&id)
@@ -134,10 +129,10 @@ pub async fn apply(
             if busy {
                 return Ok(false);
             }
-            if rules.quorum == 0 || rules.fallback(&r.uid) {
+            if rules.quorum == 0 {
                 Some(r)
             } else {
-                if rules.voters.iter().filter(|id| **id != r.uid).count() < rules.quorum {
+                if !rules.reachable(&r.uid) {
                     return Ok(false);
                 }
                 sqlx::query("INSERT INTO requests(role,id,uid,minutes,reason,deadline,state) VALUES(?,?,?,?,?,unixepoch()+?,'Pending')")

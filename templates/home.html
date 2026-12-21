@@ -16,14 +16,15 @@
 <p id="draft" hidden></p>
 <div class="columns"><div>
 <section>
-<form method="post" {% if active.is_empty() && !waiting && allowed && (!separate || !keys.is_empty()) %}id="request" data-role="{{selected}}"{% endif %}><input type="hidden" name="csrf" value="{{csrf}}">
+<form method="post" {% if active.is_empty() && !waiting && allowed && reachable && (!separate || !keys.is_empty()) %}id="request" data-role="{{selected}}"{% endif %}><input type="hidden" name="csrf" value="{{csrf}}">
 {% if !active.is_empty() %}
 <h2>Grant active until {{active}} UTC</h2><button name="action" value="end">End now</button>
 {% else if waiting %}<h2>Request submitted</h2><button name="action" value="end">Cancel request</button>
+{% else if allowed && !reachable %}This role cannot currently be requested because too few other approvers are available.
 {% else if separate && keys.is_empty() %}<p>Register a separate passkey below before requesting access or reviewing requests.</p>
 {% else if allowed %}
 <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z M12 8v8m-4-4h8"/></svg>Request temporary access</h2>
-{% if fallback %}<p>You are the only approver. Step-up alone applies.</p>{% else if quorum>0 %}<p>Requires {{quorum}} approval(s). Return here to activate after approval.</p>{% endif %}
+{% if quorum>0 %}<p>Requires {{quorum}} approval(s). Return here to activate after approval.</p>{% endif %}
 <label>Duration<select name="minutes">{% for m in minutes %}<option value="{{m}}" {% if *m==default %}selected{% endif %}>{{m}} minutes</option>{% endfor %}</select></label>
 <label>Reason<textarea rows="3" name="reason" placeholder="Why is access needed?" required maxlength="500"></textarea></label>
 <button name="action" value="request">{% if separate %}Verify with separate passkey{% else %}Verify with Pocket ID →{% endif %}</button>

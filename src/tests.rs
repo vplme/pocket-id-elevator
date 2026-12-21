@@ -383,11 +383,12 @@ async fn approval_lifecycle() -> Result<()> {
     );
     let a = p.roles.admin.approval.as_mut().unwrap();
     a.approvers.users.truncate(2);
-    assert!(p.check_directory(&users).is_err());
+    p.check_directory(&users)?;
     let a = p.roles.admin.approval.as_mut().unwrap();
     a.approvers.users.truncate(1);
     a.quorum = 1;
-    assert!(p.roles.admin.rules(&users).fallback(owner));
+    sqlx::query("DELETE FROM grants").execute(&db).await?;
+    assert!(!approval::apply(&db, &p, ADMIN, &users, submit(), now()).await?);
     Ok(())
 }
 

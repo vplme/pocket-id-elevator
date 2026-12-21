@@ -455,7 +455,7 @@ struct Home<'a> {
     approvers: String,
     tickets: Vec<approval::Ticket>,
     waiting: bool,
-    fallback: bool,
+    reachable: bool,
 }
 async fn home(State(a): State<Shared>, s: Session, Query(q): Query<Selection>) -> Web {
     let name = q.role.as_deref().unwrap_or(ADMIN);
@@ -496,7 +496,7 @@ async fn home(State(a): State<Shared>, s: Session, Query(q): Query<Selection>) -
             tickets,
             quorum: rules.quorum,
             timeout: rules.timeout,
-            fallback: rules.fallback(&i.id),
+            reachable: rules.reachable(&i.id),
             approvers: users
                 .iter()
                 .filter(|u| rules.voters.contains(&u.id.as_str()))

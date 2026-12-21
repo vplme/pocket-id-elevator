@@ -2,6 +2,7 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, HeaderName},
 };
+use clap::Parser;
 use std::net::{IpAddr, SocketAddr};
 #[derive(Default)]
 struct Rates {
@@ -608,12 +609,23 @@ fn required(key: &str) -> Result<String> {
         .filter(|v| !v.is_empty())
         .with_context(|| format!("missing {key}"))
 }
+/// Start the Pocket ID Elevator server.
+#[derive(Parser)]
+#[command(version = env!("APP_VERSION"))]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Check administrators against the policy and exit.
+    CheckAdmins,
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    if env::args().nth(1).is_some_and(|a| a == "--version") {
-        println!("pocket-id-elevator {}", env!("APP_VERSION"));
-        return Ok(());
-    }
+    let cli = Cli::parse();
     tracing_subscriber::fmt().json().init();
     tracing::info!(version = env!("APP_VERSION"), "starting");
     let policy: Policy = yaml_serde::from_str(&std::fs::read_to_string(
@@ -621,8 +633,7 @@ async fn main() -> Result<()> {
     )?)?;
     policy.validate()?;
     let issuer = required("ISSUER")?;
-    if let Some(command) = env::args().nth(1) {
-        ensure!(command == "check-admins", "unknown command");
+    if let Some(Command::CheckAdmins) = cli.command {
         validate_origin(&issuer)?;
         return monitor::check(&policy, &issuer).await;
     }

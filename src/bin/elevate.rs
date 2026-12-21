@@ -1,19 +1,35 @@
 //! Browser handoff only. The CLI has no Pocket ID service credentials.
 use anyhow::{Context, Result, ensure};
+use clap::Parser;
 use std::{env, process::Command};
 
-const HELP: &str = "Usage: elevate [--print-url] [--role NAME] 30m \"reason\"\n       elevate --version\nSet ELEVATOR_URL to the HTTPS origin of the elevator.";
-fn draft(origin: &str, args: &[String]) -> Result<String> {
+/// Open a request for review in your browser.
+#[derive(Parser)]
+#[command(name = "elevate", version = env!("APP_VERSION"), after_help = "Set ELEVATOR_URL to the HTTPS origin of the elevator.")]
+struct Cli {
+    /// Print the draft URL instead of opening a browser.
+    #[arg(long)]
+    print_url: bool,
+    #[arg(long, default_value = "pocket-id-admin", value_name = "NAME")]
+    role: String,
+    /// Requested time in minutes or hours, e.g. 30m or 3h.
+    duration: String,
+    /// Single-line reason for access.
+    reason: String,
+}
+
+fn draft(origin: &str, args: &Cli) -> Result<String> {
     ensure!(
         origin.starts_with("https://")
             && reqwest::Url::parse(origin)?.origin().ascii_serialization() == origin,
         "ELEVATOR_URL must be an HTTPS origin without a trailing slash"
     );
-    let (role, duration, reason) = match args {
-        [d, r] => ("pocket-id-admin", d, r),
-        [flag, name, d, r] if flag == "--role" => (name.as_str(), d, r),
-        _ => anyhow::bail!(HELP),
-    };
+    let Cli {
+        role,
+        duration,
+        reason,
+        ..
+    } = args;
     ensure!(
         !role.is_empty()
             && role.len() <= 128
@@ -46,21 +62,13 @@ fn draft(origin: &str, args: &[String]) -> Result<String> {
     Ok(format!("{origin}/launch#{}", url.query().unwrap()))
 }
 fn main() -> Result<()> {
-    let mut args = env::args().skip(1).collect::<Vec<_>>();
-    if args.first().is_some_and(|s| s == "--help" || s == "-h") {
-        println!("{HELP}");
-        return Ok(());
-    }
-    if args.first().is_some_and(|s| s == "--version") {
-        println!("elevate {}", env!("APP_VERSION"));
-        return Ok(());
-    }
-    let print = args.first().is_some_and(|s| s == "--print-url");
-    if print {
-        args.remove(0);
-    }
-    let url = draft(&env::var("ELEVATOR_URL").context(HELP)?, &args)?;
-    if print {
+    let args = Cli::parse();
+    let url = draft(
+        &env::var("ELEVATOR_URL")
+            .context("Set ELEVATOR_URL to the HTTPS origin of the elevator")?,
+        &args,
+    )?;
+    if args.print_url {
         println!("{url}");
         return Ok(());
     }
@@ -86,7 +94,7 @@ fn main() -> Result<()> {
 #[test]
 fn encode_and_validate() {
     let origin = "https://access.example.org";
-    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let args = |a: &[&str]| Cli::parse_from(std::iter::once("elevate").chain(a.iter().copied()));
     assert_eq!(
         draft(origin, &args(&["--role", "library", "3h", "A & B #1"])).unwrap(),
         "https://access.example.org/launch#role=library&minutes=180&reason=A+%26+B+%231"

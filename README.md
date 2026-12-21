@@ -21,6 +21,8 @@ See the [demo guide](DEMO.md) for approvals, credentials and cleanup. Keep the d
 
 Keep a working break-glass admin on a hardware key. Follow the [installation guide](INSTALL.md) to configure the [policy](policy.example.yaml), register the browser and service clients, and run Elevator behind a TLS reverse proxy using Docker or Cargo.
 
+Run `pocket-id-elevator --help` for server commands or `elevate --help` for browser request options. Both accept `--version` without configuration.
+
 ## Documentation
 
 - [Terminal client](USAGE.md)

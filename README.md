@@ -88,7 +88,7 @@ Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warning
 
 In staging, sign in, request 15 minutes with a reason, verify a new passkey challenge, and confirm the admin flag from another session. Test End now, restart across expiry, remove eligibility, and test emergency sign-out on a disposable account. Verify other sessions and grants are revoked. Check audit events as a permanent admin. Other accounts see only their own history.
 
-**Expiry depends on successful [reconciliation](ARCHITECTURE.md#reconciliation-and-expiry).** Downtime or API failures can extend access. Follow up manually if emergency session revocation fails.
+**Expiry depends on successful [reconciliation](ARCHITECTURE.md#reconciliation-and-expiry).** Downtime or API failures can extend access. Inconsistent directory reads interrupt reconciliation until a successful retry. Follow up manually if emergency session revocation fails.
 
 ### Request access from a terminal
 

@@ -27,6 +27,8 @@ struct Page {
 }
 #[derive(Deserialize)]
 struct Pages {
+    #[serde(rename = "totalItems")]
+    items: usize,
     #[serde(rename = "totalPages")]
     total: i64,
 }
@@ -61,18 +63,35 @@ pub async fn users(
     t: &str,
 ) -> Result<Vec<User>> {
     let mut users = vec![];
+    let mut totals = None;
+    let mut ids = std::collections::HashSet::new();
     for n in 1..=10000 {
         let p = http
             .get(users_url(issuer))
             .bearer_auth(t)
-            .query(&[("pagination[page]", n)])
+            .query(&[("pagination[page]", n), ("pagination[limit]", 100)])
+            .query(&[("sort[column]", "username"), ("sort[direction]", "asc")])
             .send()
             .await?
             .error_for_status()?
             .json::<Page>()
             .await?;
+        let counts = (p.pagination.total, p.pagination.items);
+        ensure!(
+            *totals.get_or_insert(counts) == counts,
+            "directory totals changed"
+        );
+        ensure!(
+            p.data.is_some() || n >= p.pagination.total,
+            "missing directory page"
+        );
+        ensure!(
+            p.data.iter().flatten().all(|u| ids.insert(u.id.clone())),
+            "duplicate directory user"
+        );
         users.extend(p.data.unwrap_or_default());
         if n >= p.pagination.total {
+            ensure!(users.len() == p.pagination.items, "incomplete directory");
             ensure!(
                 policy.permanent_admins.iter().all(|id| users
                     .iter()

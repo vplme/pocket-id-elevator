@@ -33,6 +33,8 @@ Audit rows have an integer ID for insertion order, an event category and an opti
 
 ## Reconciliation and expiry
 
+Directory reads request 100 users per page sorted by username. Changing totals, missing intermediate pages, duplicate IDs and incomplete counts abort the scan before grant changes. Offset pagination cannot guarantee a snapshot during concurrent edits.
+
 The worker compares active, eligible grants with Pocket ID at startup, every minute and after grant changes. The dashboard shows both recorded grants and observed access because they can differ between runs.
 
 - **Admin rights.** The worker changes `isAdmin` for users outside the permanent list. It never restores permanent admins. If a listed account is missing, disabled or no longer an admin, reconciliation stops for all roles.

@@ -49,7 +49,7 @@ async fn lifecycle() -> Result<()> {
 {"id":"daily","username":"daily","isAdmin":false,"disabled":false,"userGroups":[{"name":"elevate-pocket-id-admin"}]},
 {"id":"other","username":"other","isAdmin":true,"disabled":false},
 {"id":"expired","username":"expired","isAdmin":true,"disabled":false,"userGroups":[{"name":"elevate-pocket-id-admin"}]}
-],"pagination":{"totalPages":1}}"#}))
+],"pagination":{"totalPages":1,"totalItems":4}}"#}))
 .route("/api/admin/users/{id}",axum::routing::patch(move|axum::extract::Path(id):axum::extract::Path<String>,body:String|async move{record.lock().unwrap().push((id,body));StatusCode::NO_CONTENT}));
     tokio::spawn(axum::serve(listener, routes).into_future());
     let mut a = mock_app(issuer).await?;
@@ -938,4 +938,19 @@ async fn signed_in(id: &str) -> Result<Session> {
     )
     .await?;
     Ok(s)
+}
+#[tokio::test]
+async fn incomplete_directory() -> Result<()> {
+    for null in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let a = mock_app(format!("http://{}", listener.local_addr()?)).await?;
+        let routes=Router::new().route("/api/admin/users",get(move|uri:axum::http::Uri|async move{
+ let first=uri.query().unwrap().contains("page%5D=1");
+ let data=if first && null {serde_json::Value::Null} else {serde_json::json!([{"id":if first {"other"}else{"11111111-1111-4111-8111-111111111111"},"username":"user","isAdmin":true,"disabled":false}])};
+ axum::Json(serde_json::json!({"data":data,"pagination":{"totalPages":2,"totalItems":if null {1}else if first{3}else{2}}}))
+ }));
+        tokio::spawn(axum::serve(listener, routes).into_future());
+        assert!(a.users("test").await.is_err());
+    }
+    Ok(())
 }

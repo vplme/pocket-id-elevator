@@ -701,13 +701,17 @@ async fn apply_migrations(tx: &mut sqlx::SqliteConnection) -> Result<()> {
     const MIGRATIONS: &[(i64, &str)] = &[
         (
             3,
-            concat!(include_str!("schema.sql"), "\n", include_str!("v3.sql")),
+            concat!(
+                include_str!("../migrations/schema.sql"),
+                "\n",
+                include_str!("../migrations/v3.sql")
+            ),
         ),
-        (4, include_str!("v4.sql")),
-        (5, include_str!("v5.sql")),
-        (6, include_str!("v6.sql")),
-        (7, include_str!("v7.sql")),
-        (8, include_str!("v8.sql")),
+        (4, include_str!("../migrations/v4.sql")),
+        (5, include_str!("../migrations/v5.sql")),
+        (6, include_str!("../migrations/v6.sql")),
+        (7, include_str!("../migrations/v7.sql")),
+        (8, include_str!("../migrations/v8.sql")),
     ];
     let version = sqlx::query_scalar::<_, i64>("PRAGMA user_version")
         .fetch_one(&mut *tx)

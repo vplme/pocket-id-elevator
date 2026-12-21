@@ -27,7 +27,7 @@ SQLite persists requests, votes, grants, audit events, passkey records, applied 
 
 SQLite stores the latest emergency sign-out and passkey reset times per user and the latest End now time per user and role. Each cutoff commits with the corresponding audit event. Removing audit history cannot reopen an invalidated flow.
 
-The service and independent monitor each use a pool of up to four SQLite connections with foreign keys enabled, full synchronization and a five-second busy timeout. They preserve the database journal mode. Only the service runs the ordered schema migrations. It advances `user_version` within the upgrade transaction and refuses unknown versions.
+The service and independent monitor each use a pool of up to four SQLite connections with foreign keys enabled, full synchronization and a five-second busy timeout. They preserve the database journal mode. Only the service runs the ordered schema migrations stored in the repository's `migrations/` directory. It advances `user_version` within the upgrade transaction and refuses unknown versions.
 
 Audit rows have an integer ID for insertion order, an event category and an optional role. Migrated history retains its original messages under the `legacy` category. The dashboard reads the latest 100 events across all users for permanent admins and limits other users to their own events.
 

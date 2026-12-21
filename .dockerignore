@@ -3,6 +3,7 @@
 !Cargo.lock
 !build.rs
 !src
+!migrations
 !templates
 !policy.example.yaml
 !design/elevate.svg

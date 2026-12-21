@@ -3,6 +3,7 @@ WORKDIR /app
 ARG APP_VERSION=
 COPY Cargo.toml Cargo.lock build.rs policy.example.yaml ./
 COPY src src
+COPY migrations migrations
 COPY design design
 COPY templates templates
 RUN cargo build --locked --release

@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn migration_preserves_existing_admin_records() -> Result<()> {
     let db = connect_db("sqlite::memory:").await?;
-    sqlx::raw_sql(include_str!("../schema.sql"))
+    sqlx::raw_sql(include_str!("../../migrations/schema.sql"))
         .execute(&db)
         .await?;
     sqlx::raw_sql(
@@ -59,8 +59,8 @@ async fn failed_migration_rolls_back_and_unknown_versions_are_rejected() -> Resu
 async fn migrate_v3_cutoffs() -> Result<()> {
     let db = connect_db("sqlite::memory:").await?;
     sqlx::raw_sql(concat!(
-        include_str!("../schema.sql"),
-        include_str!("../v3.sql"),
+        include_str!("../../migrations/schema.sql"),
+        include_str!("../../migrations/v3.sql"),
         "PRAGMA user_version=3;
          INSERT INTO audit VALUES(1,'a','End now','User requested'),(2,'a','End now','library'),
           (3,'a','Panic','All roles'),(4,'a','Panic','All roles'),(5,'a','Passkey reset','test');"
@@ -88,8 +88,8 @@ async fn migrate_v3_cutoffs() -> Result<()> {
 async fn upgrade_preserves_votes_keys_and_audit_without_replaying_triggers() -> Result<()> {
     let db = connect_db("sqlite::memory:").await?;
     sqlx::raw_sql(concat!(
-        include_str!("../schema.sql"),
-        include_str!("../v3.sql"),
+        include_str!("../../migrations/schema.sql"),
+        include_str!("../../migrations/v3.sql"),
         "PRAGMA user_version=3;
          INSERT INTO grants VALUES('a',1,901,'work',NULL,'library');
          INSERT INTO requests VALUES('r','b',15,'work',900,'Approved','library');

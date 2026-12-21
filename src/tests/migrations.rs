@@ -37,7 +37,11 @@ async fn migration_preserves_existing_admin_records() -> Result<()> {
 
 #[tokio::test]
 async fn failed_migration_rolls_back_and_can_resume() -> Result<()> {
-    let db = connect_db("sqlite::memory:").await?;
+    // Queue assertions behind SQLx's asynchronous rollback on the same connection.
+    let db = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await?;
     sqlx::query("CREATE TABLE managed_groups(dummy TEXT)")
         .execute(&db)
         .await?;

@@ -150,10 +150,15 @@ pub async fn configure(a: &App) -> Result<()> {
             let g = detail(a, &token, id, name).await?;
             replace(a, &token, role, &g, BTreeSet::new()).await?;
         }
-        sqlx::query("UPDATE grants SET revoked=unixepoch() WHERE role=? AND revoked IS NULL")
-            .bind(role)
-            .execute(&a.db)
-            .await?;
+        let mut tx = a.db.begin().await?;
+        let at = now();
+        let retired=sqlx::query_as::<_,(String,String)>("UPDATE grants SET revoked=? WHERE role=? AND revoked IS NULL AND ends>? RETURNING uid,reason")
+ .bind(at).bind(role).bind(at).fetch_all(&mut *tx).await?;
+        for (uid, reason) in retired {
+            sqlx::query("INSERT INTO audit(at,uid,event,reason,kind,role) VALUES(?,?,?,?,'policy_revocation',?)")
+ .bind(at).bind(uid).bind(format!("{role} · Policy revoked")).bind(reason).bind(role).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
     }
     let mut tx = a.db.begin().await?;
     sqlx::query("DELETE FROM managed_groups")

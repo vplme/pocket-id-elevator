@@ -879,6 +879,14 @@ async fn renamed_group() -> Result<()> {
     sqlx::query("INSERT INTO grants(role,uid,started,ends,reason) VALUES('library','daily',unixepoch(),unixepoch()+900,'test')").execute(&a.db).await?;
     groups::configure(&a).await?;
     assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit WHERE role='library' AND kind='policy_revocation'"
+        )
+        .fetch_one(&a.db)
+        .await?,
+        1
+    );
+    assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM grants WHERE revoked IS NULL")
             .fetch_one(&a.db)
             .await?,
